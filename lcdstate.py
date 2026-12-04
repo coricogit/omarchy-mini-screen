@@ -72,6 +72,26 @@ def media_files():
     return out
 
 
+FACES_DIR = os.path.join(HOME, ".cache", "corico.minipantalla", "esferas")
+FACES_STATE = os.path.join(HOME, ".local", "state", "corico.minipantalla", "esferas.json")
+FACE_NAMES = ("reloj", "sistema", "claude", "claudito", "musica")
+
+
+def faces():
+    """Las esferas en vivo que ya dibujó esferas.py, y si la música va encima."""
+    try:
+        with open(FACES_STATE, encoding="utf-8") as f:
+            overlay = json.load(f).get("musicOverlay") is True
+    except (OSError, ValueError, AttributeError):
+        overlay = False
+    out = []
+    for name in FACE_NAMES:
+        path = os.path.join(FACES_DIR, name + ".png")
+        if os.path.isfile(path):
+            out.append({"name": name, "path": path})
+    return {"list": out, "musicOverlay": overlay}
+
+
 def state():
     s = settings()
     try:
@@ -87,6 +107,7 @@ def state():
         "fit": s.get("Fit") if s.get("Fit") in FITS else "cover",
         "streaming": streaming(),
         "installed": os.access(TOOL, os.X_OK),
+        "faces": faces(),
     }
 
 

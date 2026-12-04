@@ -10,6 +10,17 @@ fills it without keeping the proportions), or pick a rotation (0°, 90°, 180°,
 270°). The panel also shows whether the screen is
 plugged in and whether it is streaming.
 
+**Live faces** go next to your pictures: a clock with CPU and GPU rings, system
+use and temperatures, your Claude plan limits, Claudito with the hat of what
+Claude Code is doing (those two need
+[Claudito](https://github.com/coricogit/omarchy-claudito)) and the cover of
+what's playing. The plugin's service (`esferas.py`) draws them with Pillow
+and redraws only the one on the screen, when something on it changes. Turn on
+**Show what's playing** and, while music plays, its cover goes over your
+picture and comes back off when it stops. Covers come from the player over
+MPRIS: a local file, or an `https://` link the player gives (fetched with a
+5-second timeout and a 3 MB limit).
+
 ![The Mini Screen panel with its picture grid and rotation buttons](preview.png)
 
 ## Requirements
@@ -35,7 +46,7 @@ Without the CLI, the panel still opens but tells you it's missing.
 2. Install the CLI and service, pinned to the reviewed commit. This also installs the dependencies and the udev rule, and leaves the widget from step 1 untouched:
 
    ```bash
-   git clone https://github.com/coricogit/minipantalla.git ~/minipantalla && git -C ~/minipantalla checkout --detach e202cf9735ca292ad091077ffcb8e7a23b040c5e && ~/minipantalla/install.sh
+   git clone https://github.com/coricogit/minipantalla.git ~/minipantalla && git -C ~/minipantalla checkout --detach 18f2da3127411d5289103e47d6241de6dee360ab && ~/minipantalla/install.sh
    ```
 
 Put your media in `~/Pictures/minipantalla`, or set `MINIPANTALLA_DIR` to use another folder.
