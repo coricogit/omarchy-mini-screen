@@ -10,13 +10,24 @@ import configparser
 import glob
 import json
 import os
+import shutil
 import subprocess
 import sys
 
 VID, PID = "2a55", "9990"
 HOME = os.path.expanduser("~")
 FOLDER = os.environ.get("MINIPANTALLA_DIR") or os.path.join(HOME, "Pictures", "minipantalla")
-TOOL = os.path.join(HOME, ".local", "bin", "minipantalla")
+
+
+def find_tool():
+    """El CLI: el de su ./install.sh (~/.local/bin) o el del paquete (/usr/bin)."""
+    local = os.path.join(HOME, ".local", "bin", "minipantalla")
+    if os.access(local, os.X_OK):
+        return local
+    return shutil.which("minipantalla") or local
+
+
+TOOL = find_tool()
 SETTINGS = os.path.join(HOME, ".config", "AppotechLCD", "settings.ini")
 EXTS = {".gif", ".png", ".jpg", ".jpeg", ".bmp", ".mp4", ".mkv", ".webm", ".mov", ".avi"}
 FITS = ("cover", "contain", "stretch")
@@ -107,6 +118,7 @@ def state():
         "fit": s.get("Fit") if s.get("Fit") in FITS else "cover",
         "streaming": streaming(),
         "installed": os.access(TOOL, os.X_OK),
+        "tool": TOOL,
         "faces": faces(),
     }
 

@@ -18,7 +18,8 @@ Panel {
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   readonly property string backend: String(Qt.resolvedUrl("lcdstate.py")).replace(/^file:\/\//, "")
-  readonly property string tool: Quickshell.env("HOME") + "/.local/bin/minipantalla"
+  // El CLI; lcdstate.py dice dónde está (~/.local/bin o /usr/bin si vino en paquete).
+  property string tool: Quickshell.env("HOME") + "/.local/bin/minipantalla"
 
   property bool connected: false
   property string folder: ""
@@ -61,6 +62,7 @@ Panel {
       root.fit = root.fits.indexOf(s.fit) >= 0 ? s.fit : "cover"
       root.streaming = !!s.streaming
       root.installed = s.installed !== false
+      if (s.tool) root.tool = s.tool
       root.faces = s.faces && Array.isArray(s.faces.list) ? s.faces.list : []
       root.musicOverlay = !!(s.faces && s.faces.musicOverlay)
     } catch (e) {
