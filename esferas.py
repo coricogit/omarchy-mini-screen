@@ -51,7 +51,8 @@ STATUSLINE = os.path.join(RUNTIME, "claudito", "statusline.json")
 FACES = ("reloj", "sistema", "claude", "claudito", "musica")
 SIZE = 480
 TICK = 1.0
-MUSIC_EVERY = 2.0
+MUSIC_EVERY = 2.0      # con la esfera de música en pantalla (la barra avanza)
+MUSIC_SAFETY = 60.0    # sin ella, solo por si se perdió alguna señal
 MUSIC_GONE_SECONDS = 6     # tanto sin sonar y la esfera de música deja la pantalla
 ART_MAX_BYTES = 3 * 1024 * 1024
 ART_TIMEOUT = 5
@@ -260,9 +261,42 @@ class Music:
     def __init__(self):
         self.bus = None
         self.art_url, self.art = None, None
+        self.changed = threading.Event()
+        self.changed.set()
+        self.listening = self.listen()
+
+    def listen(self):
+        """Escucha en otro hilo los avisos de los reproductores (empieza,
+        pausa, cambia de canción, se cierra), para no preguntar a ciegas.
+        False si no se puede: entonces se pregunta como antes."""
+        try:
+            import dbus
+            from dbus.mainloop.glib import DBusGMainLoop
+            from gi.repository import GLib
+            # Guardada en el objeto: si fuera local, se cerraría al salir de aquí.
+            self.signal_bus = bus = dbus.SessionBus(private=True, mainloop=DBusGMainLoop())
+            bus.add_signal_receiver(lambda *a, **k: self.changed.set(), signal_name="PropertiesChanged",
+                                    dbus_interface="org.freedesktop.DBus.Properties",
+                                    path="/org/mpris/MediaPlayer2")
+            bus.add_signal_receiver(lambda name, *_: str(name).startswith("org.mpris.MediaPlayer2.")
+                                    and self.changed.set(), signal_name="NameOwnerChanged",
+                                    dbus_interface="org.freedesktop.DBus")
+            threading.Thread(target=GLib.MainLoop().run, daemon=True).start()
+            return True
+        except Exception:   # noqa: BLE001 - sin GLib o sin D-Bus
+            return False
+
+    def due(self, now, last, on_screen):
+        """Si toca volver a preguntar qué suena."""
+        if on_screen:
+            return now - last >= MUSIC_EVERY
+        if not self.listening:
+            return now - last >= MUSIC_EVERY
+        return self.changed.is_set() or now - last >= MUSIC_SAFETY
 
     def now_playing(self):
         """{title, artist, art, position, length} del reproductor que suena, o None."""
+        self.changed.clear()
         try:
             import dbus
             if self.bus is None:
@@ -518,7 +552,7 @@ def run():
         state = load_state()
 
         if state["musicOverlay"] or active == "musica" or first:
-            if now - music_at >= MUSIC_EVERY or first:
+            if first or music.due(now, music_at, active == "musica"):
                 playing, music_at = music.now_playing(), now
         if state["musicOverlay"]:
             if playing:

@@ -17,7 +17,8 @@ Claude Code is doing (those two need
 what's playing. The plugin's service (`esferas.py`) draws them with Pillow
 and redraws only the one on the screen, when something on it changes. Turn on
 **Show what's playing** and, while music plays, its cover goes over your
-picture and comes back off when it stops. Covers come from the player over
+picture and comes back off when it stops. It listens to the players' MPRIS
+signals, so it asks what's playing only when something changes. Covers come from the player over
 MPRIS: a local file, or an `https://` link the player gives (fetched with a
 5-second timeout and a 3 MB limit).
 

@@ -65,6 +65,19 @@ class Files(unittest.TestCase):
             self.assertTrue(os.path.isfile(path))
             self.assertEqual(os.listdir(os.path.dirname(path)), ["f.png"])
 
+    def test_asks_only_when_told_or_on_screen(self):
+        m = e.Music.__new__(e.Music)
+        m.changed = e.threading.Event()
+        m.listening = True
+        self.assertFalse(m.due(100, 90, False))            # nothing changed
+        self.assertTrue(m.due(100, 100 - e.MUSIC_SAFETY, False))
+        self.assertTrue(m.due(100, 97, True))              # its face is up: the bar moves
+        m.changed.set()
+        self.assertTrue(m.due(100, 99.5, False))
+        m.changed.clear()
+        m.listening = False                                # no signals: ask as before
+        self.assertTrue(m.due(100, 97, False))
+
     def test_artwork_only_local_or_https(self):
         m = e.Music()
         self.assertIsNone(m.artwork("http://example.invalid/a.png"))
