@@ -27,6 +27,9 @@ Panel {
   property int rotation: 0
   property bool streaming: false
   property bool installed: true
+  // Esferas en vivo que dibuja esferas.py: [{ name, path }], y si la música va encima.
+  property var faces: []
+  property bool musicOverlay: false
 
   // Una sola operación USB a la vez: guardar y rotar comparten `busy`.
   property bool busy: false
@@ -58,6 +61,8 @@ Panel {
       root.fit = root.fits.indexOf(s.fit) >= 0 ? s.fit : "cover"
       root.streaming = !!s.streaming
       root.installed = s.installed !== false
+      root.faces = s.faces && Array.isArray(s.faces.list) ? s.faces.list : []
+      root.musicOverlay = !!(s.faces && s.faces.musicOverlay)
     } catch (e) {
       root.connected = false
     }
@@ -103,6 +108,12 @@ Panel {
     root.fit = f
     usbProc.command = [root.tool, "poner", root.current, "--fit", f]
     usbProc.running = true
+  }
+
+  function setMusicOverlay(on) {
+    root.musicOverlay = on
+    Quickshell.execDetached(["/usr/bin/python3", "-B", String(Qt.resolvedUrl("esferas.py")).replace(/^file:\/\//, ""),
+                             "set", "musicOverlay", on ? "on" : "off"])
   }
 
   function rotate(r) {
@@ -320,6 +331,62 @@ Panel {
                 }
               }
             }
+          }
+
+          // ---------- Esferas en vivo ----------
+          Column {
+            visible: root.faces.length > 0
+            width: parent.width
+            spacing: Style.space(10)
+
+            PanelSectionHeader {
+              text: strings.t("faces")
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+            }
+
+            Grid {
+              id: faceGrid
+              width: parent.width
+              columns: 5
+              spacing: Style.spacing.xs
+              readonly property real cellWidth: (width - spacing * (columns - 1)) / columns
+
+              Repeater {
+                model: root.faces
+
+                MediaTile {
+                  required property var modelData
+                  file: ({ path: modelData.path, name: strings.t("face.name." + modelData.name), video: false })
+                  width: faceGrid.cellWidth
+                }
+              }
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: strings.t("face.hint")
+              color: Qt.darker(root.bar.foreground, 1.4)
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+              width: parent.width
+            }
+
+            Toggle {
+              width: parent.width
+              label: strings.t("musicOverlay")
+              description: strings.t("musicOverlayDesc")
+              checked: root.musicOverlay
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              onClicked: root.setMusicOverlay(!root.musicOverlay)
+            }
+          }
+
+          PanelSeparator {
+            visible: root.faces.length > 0
+            foreground: root.bar.foreground
           }
 
           // ---------- Archivos ----------

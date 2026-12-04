@@ -10,6 +10,17 @@ fills it without keeping the proportions), or pick a rotation (0°, 90°, 180°,
 270°). The panel also shows whether the screen is
 plugged in and whether it is streaming.
 
+**Live faces** go next to your pictures: a clock with CPU and GPU rings, system
+use and temperatures, your Claude plan limits, Claudito with the hat of what
+Claude Code is doing (those two need
+[Claudito](https://github.com/coricogit/omarchy-claudito)) and the cover of
+what's playing. The plugin's service (`esferas.py`) draws them with Pillow
+and redraws only the one on the screen, when something on it changes. Turn on
+**Show what's playing** and, while music plays, its cover goes over your
+picture and comes back off when it stops. Covers come from the player over
+MPRIS: a local file, or an `https://` link the player gives (fetched with a
+5-second timeout and a 3 MB limit).
+
 ![The Mini Screen panel with its picture grid and rotation buttons](preview.png)
 
 ## Requirements
