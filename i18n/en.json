@@ -51,5 +51,9 @@
   "face.mode.oops": "Oops",
   "face.mode.done": "Done!",
   "face.mode.idle": "Ready",
-  "face.mode.sleep": "Zzz…"
+  "face.mode.sleep": "Zzz…",
+  "face.days": "Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday",
+  "face.months": "January,February,March,April,May,June,July,August,September,October,November,December",
+  "face.date": "%2 %1",
+  "face.weekLabel": "Week"
 }
