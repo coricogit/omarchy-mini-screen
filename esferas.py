@@ -28,6 +28,7 @@ import io  # noqa: E402
 import json  # noqa: E402
 import math  # noqa: E402
 import os  # noqa: E402
+import shutil  # noqa: E402
 import signal  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
@@ -35,7 +36,7 @@ import threading  # noqa: E402
 import time  # noqa: E402
 import urllib.request  # noqa: E402
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps  # noqa: E402
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
@@ -43,8 +44,19 @@ OUT_DIR = os.path.join(HOME, ".cache", "corico.minipantalla", "esferas")
 STATE_DIR = os.path.join(HOME, ".local", "state", "corico.minipantalla")
 STATE_FILE = os.path.join(STATE_DIR, "esferas.json")
 LCD_SETTINGS = os.path.join(HOME, ".config", "AppotechLCD", "settings.ini")
-TOOL = os.path.join(HOME, ".local", "bin", "minipantalla")
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+SHOWING = os.path.join(RUNTIME, "minipantalla", "estado.json")   # lo escribe el servicio de minipantalla
+
+
+def find_tool():
+    """El CLI: el de su ./install.sh (~/.local/bin) o el del paquete (/usr/bin)."""
+    local = os.path.join(HOME, ".local", "bin", "minipantalla")
+    if os.access(local, os.X_OK):
+        return local
+    return shutil.which("minipantalla") or local
+
+
+TOOL = find_tool()
 CLAUDITO_VIEW = os.path.join(RUNTIME, "claudito", "view.json")
 STATUSLINE = os.path.join(RUNTIME, "claudito", "statusline.json")
 
@@ -57,15 +69,68 @@ MUSIC_GONE_SECONDS = 6     # tanto sin sonar y la esfera de música deja la pant
 ART_MAX_BYTES = 3 * 1024 * 1024
 ART_TIMEOUT = 5
 
-BG = (20, 20, 26)
-RING_BG = (44, 43, 51)
-TEXT = (244, 241, 230)
-DIM = (170, 166, 154)
-BLUE = (95, 179, 240)
-CORAL = (238, 126, 85)
-GREEN = (62, 155, 110)
-AMBER = (242, 179, 61)
-RED = (230, 80, 70)
+# Colores: los del tema de Omarchy (colors.toml), o estos si no hay tema.
+THEME_FILES = (os.path.join(HOME, ".local", "state", "omarchy", "current", "theme", "colors.toml"),
+               os.path.join(HOME, ".config", "omarchy", "current", "theme", "colors.toml"))
+DARK = {"bg": (20, 20, 26), "text": (244, 241, 230), "blue": (95, 179, 240), "coral": (238, 126, 85),
+        "green": (62, 155, 110), "amber": (242, 179, 61), "red": (230, 80, 70)}
+CLAUDE = (217, 119, 87)   # Claudito es de este color con cualquier tema
+
+BG, RING_BG, TEXT, DIM = DARK["bg"], (44, 43, 51), DARK["text"], (170, 166, 154)
+BLUE, CORAL, GREEN, AMBER, RED = DARK["blue"], DARK["coral"], DARK["green"], DARK["amber"], DARK["red"]
+
+
+def mix(a, b, t):
+    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def hex_rgb(value):
+    v = str(value).strip().lstrip("#")
+    if len(v) != 6:
+        raise ValueError(value)
+    return tuple(int(v[k:k + 2], 16) for k in (0, 2, 4))
+
+
+def theme_file():
+    return next((p for p in THEME_FILES if os.path.isfile(p)), None)
+
+
+def theme_stamp():
+    p = theme_file()
+    try:
+        return p, os.stat(p).st_mtime_ns if p else None
+    except OSError:
+        return None
+
+
+def load_palette(path=None):
+    """Toma los colores del tema (o los oscuros de siempre)."""
+    global BG, RING_BG, TEXT, DIM, BLUE, CORAL, GREEN, AMBER, RED
+    colors = {}
+    path = path or theme_file()
+    if path:
+        try:
+            import tomllib
+            with open(path, "rb") as f:
+                colors = tomllib.load(f)
+        except (OSError, ValueError, ImportError):
+            colors = {}
+
+    def pick(key, fallback):
+        try:
+            return hex_rgb(colors[key])
+        except (KeyError, ValueError):
+            return fallback
+    BG = pick("background", DARK["bg"])
+    TEXT = pick("foreground", DARK["text"])
+    DIM = mix(TEXT, BG, 0.42)
+    RING_BG = mix(BG, TEXT, 0.13)
+    BLUE = pick("blue", DARK["blue"])
+    CORAL = pick("orange", pick("bright_red", DARK["coral"]))
+    GREEN = pick("green", DARK["green"])
+    AMBER = pick("yellow", DARK["amber"])
+    RED = pick("red", DARK["red"])
+
 
 MODE_COLORS = {
     "build": (242, 179, 61), "terminal": (92, 90, 82), "search": (46, 95, 168),
@@ -120,27 +185,69 @@ class Fonts:
         key = (size, bold)
         if key not in self.cache:
             path = self.paths[bold]
-            self.cache[key] = ImageFont.truetype(path, size) if path else ImageFont.load_default(size)
+            self.cache[key] = ImageFont.truetype(path, size * K) if path else ImageFont.load_default(size * K)
         return self.cache[key]
 
 
-def canvas(bg=BG):
-    img = Image.new("RGB", (SIZE, SIZE), bg)
-    return img, ImageDraw.Draw(img)
+K = 3                  # se dibuja a 3× y se reduce al final: bordes suaves
+GAUGE = (135, 270)     # los indicadores empiezan abajo a la izquierda y dejan libre la parte de abajo
+
+
+def canvas(bg=None):
+    img = Image.new("RGB", (SIZE * K, SIZE * K), bg or BG)
+    return img, ImageDraw.Draw(img, "RGBA")
+
+
+def finish(img):
+    return img.resize((SIZE, SIZE), Image.LANCZOS)
+
+
+def arc(d, r, width, start, sweep, color):
+    """Arco con las puntas redondas. r es el radio de su línea central (en px de 480)."""
+    if sweep <= 0:
+        return
+    c, w = SIZE * K / 2, width * K
+    outer = (r + width / 2) * K
+    if sweep >= 360:
+        d.ellipse((c - outer, c - outer, c + outer, c + outer), outline=color, width=round(w))
+        return
+    d.arc((c - outer, c - outer, c + outer, c + outer), start, start + sweep, fill=color, width=round(w))
+    for a in (start, start + sweep):
+        x, y = c + r * K * math.cos(math.radians(a)), c + r * K * math.sin(math.radians(a))
+        d.ellipse((x - w / 2, y - w / 2, x + w / 2, y + w / 2), fill=color)
+
+
+def gauge(d, r, width, fraction, color, start=GAUGE[0], sweep=GAUGE[1]):
+    arc(d, r, width, start, sweep, RING_BG)
+    fraction = max(0.0, min(1.0, fraction or 0))
+    if fraction > 0:
+        arc(d, r, width, start, max(1.0, sweep * fraction), color)
 
 
 def ring(d, radius, width, fraction, color):
-    c = SIZE / 2
-    box = (c - radius, c - radius, c + radius, c + radius)
-    d.arc(box, 0, 360, fill=RING_BG, width=width)
-    fraction = max(0.0, min(1.0, fraction))
-    if fraction > 0:
-        d.arc(box, -90, -90 + 360 * fraction, fill=color, width=width)
+    """Anillo completo que empieza arriba (lo usa la barra de la música)."""
+    gauge(d, radius, width, fraction, color, -90, 360)
 
 
-def centered(d, y, text, font, fill=TEXT):
-    w = d.textlength(text, font=font)
-    d.text(((SIZE - w) / 2, y), text, font=font, fill=fill)
+def text(d, x, y, value, font, fill=None, anchor="mm"):
+    d.text((x * K, y * K), value, font=font, fill=fill or TEXT, anchor=anchor)
+
+
+def centered(d, y, value, font, fill=None):
+    text(d, SIZE / 2, y, value, font, fill)
+
+
+def dot_label(d, x, y, color, label, value, fonts):
+    """● CPU 34 %, centrado en x."""
+    lf, vf = fonts.get(19, True), fonts.get(19)
+    gap = 8 * K
+    lw, vw = d.textlength(label, font=lf), d.textlength(value, font=vf)
+    total = 12 * K + gap + lw + 6 * K + vw
+    x0 = x * K - total / 2
+    r = 6 * K
+    d.ellipse((x0, y * K - r, x0 + 2 * r, y * K + r), fill=color)
+    d.text((x0 + 2 * r + gap, y * K), label, font=lf, fill=TEXT, anchor="lm")
+    d.text((x0 + 2 * r + gap + lw + 6 * K, y * K), value, font=vf, fill=DIM, anchor="lm")
 
 
 def clip(text, limit):
@@ -149,7 +256,22 @@ def clip(text, limit):
 
 
 def pct(v):
-    return "–" if v is None else "%d %%" % round(v)
+    return "–" if v is None else "%d%%" % round(v)
+
+
+def mmss(seconds):
+    seconds = max(0, int(seconds or 0))
+    return "%d:%02d" % (seconds // 60, seconds % 60)
+
+
+def long_date(t, lt):
+    """'Thursday' y 'December 4' (o 'jueves' y '4 de diciembre'), con los nombres del catálogo."""
+    days = (t.get("face.days") or "Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday").split(",")
+    months = (t.get("face.months") or "January,February,March,April,May,June,July,August,September,"
+              "October,November,December").split(",")
+    day = days[lt.tm_wday] if len(days) == 7 else time.strftime("%A", lt)
+    month = months[lt.tm_mon - 1] if len(months) == 12 else time.strftime("%B", lt)
+    return day, (t.get("face.date") or "%2 %1").replace("%1", str(lt.tm_mday)).replace("%2", month)
 
 
 # ---------- Datos ----------
@@ -351,36 +473,51 @@ class Music:
 # ---------- Esferas ----------
 
 def face_clock(fonts, t, stats, now):
+    """Esfera de reloj: marcas de minutos (las ya pasadas de esta hora, en color),
+    la hora grande, el día y la fecha, y CPU y GPU abajo."""
     img, d = canvas()
-    ring(d, 214, 16, (stats.cpu or 0) / 100, BLUE)
-    ring(d, 188, 16, (stats.gpu or 0) / 100, CORAL)
     lt = time.localtime(now)
-    centered(d, 150, time.strftime("%H:%M", lt), fonts.get(110, True))
-    centered(d, 282, time.strftime("%d/%m", lt), fonts.get(28), DIM)
-    centered(d, 322, "CPU %s · GPU %s" % (pct(stats.cpu), pct(stats.gpu)), fonts.get(22), DIM)
+    c = SIZE * K / 2
+    for i in range(60):
+        hour = i % 5 == 0
+        a = math.radians(i * 6 - 90)
+        r1, r2 = 226, 226 - (16 if hour else 7)
+        color = BLUE if i <= lt.tm_min and i else (TEXT if hour else RING_BG)
+        if i == 0:
+            color = BLUE if lt.tm_min == 0 else TEXT
+        w = (5 if hour else 3) * K
+        d.line((c + r1 * K * math.cos(a), c + r1 * K * math.sin(a), c + r2 * K * math.cos(a),
+                c + r2 * K * math.sin(a)), fill=color, width=w)
+    day, date = long_date(t, lt)
+    centered(d, 148, day, fonts.get(26), DIM)
+    centered(d, 232, time.strftime("%H:%M", lt), fonts.get(106, True))
+    centered(d, 314, date, fonts.get(26))
+    dot_label(d, 180, 372, BLUE, "CPU", pct(stats.cpu), fonts)
+    dot_label(d, 300, 372, CORAL, "GPU", pct(stats.gpu), fonts)
     key = ("reloj", time.strftime("%H:%M %d", lt), round((stats.cpu or 0) / 3), round((stats.gpu or 0) / 3))
-    return key, img
+    return key, finish(img)
 
 
 def face_system(fonts, t, stats, now):
+    """Tres indicadores (CPU, RAM, GPU), la temperatura de la CPU en el centro
+    y la leyenda en el hueco de abajo."""
     img, d = canvas()
     ram = stats.ram()
     temp = stats.cpu_temp()
-    ring(d, 214, 18, (stats.cpu or 0) / 100, BLUE)
-    ring(d, 186, 18, (ram or 0) / 100, GREEN)
-    ring(d, 158, 18, (stats.gpu or 0) / 100, CORAL)
-    rows = [(BLUE, "CPU", pct(stats.cpu), "" if temp is None else "%d°" % temp),
-            (GREEN, "RAM", pct(ram), ""),
-            (CORAL, "GPU", pct(stats.gpu), "" if stats.gpu_temp is None else "%d°" % stats.gpu_temp)]
-    y = 168
-    for color, label, value, extra in rows:
-        d.rectangle((150, y + 12, 166, y + 28), fill=color)
-        d.text((178, y), label, font=fonts.get(30, True), fill=TEXT)
-        d.text((252, y + 4), value + ("  " + extra if extra else ""), font=fonts.get(24), fill=DIM)
-        y += 50
+    gauge(d, 212, 18, (stats.cpu or 0) / 100, BLUE)
+    gauge(d, 186, 18, (ram or 0) / 100, GREEN)
+    gauge(d, 160, 18, (stats.gpu or 0) / 100, CORAL)
+    hot = temp is not None and temp >= 85
+    centered(d, 168, "CPU", fonts.get(22, True), DIM)
+    centered(d, 228, "–" if temp is None else "%d°" % temp, fonts.get(84, True), RED if hot else TEXT)
+    if stats.gpu_temp is not None:
+        centered(d, 292, "GPU %d°" % stats.gpu_temp, fonts.get(22), DIM)
+    dot_label(d, 172, 410, BLUE, "CPU", pct(stats.cpu), fonts)
+    dot_label(d, 308, 410, GREEN, "RAM", pct(ram), fonts)
+    dot_label(d, 240, 442, CORAL, "GPU", pct(stats.gpu), fonts)
     key = ("sistema", round((stats.cpu or 0) / 3), round((ram or 0) / 3), round((stats.gpu or 0) / 3),
            round(temp or 0), round(stats.gpu_temp or 0))
-    return key, img
+    return key, finish(img)
 
 
 def face_claude(fonts, t, stats, now):
@@ -388,18 +525,19 @@ def face_claude(fonts, t, stats, now):
     limits = claude_limits(now)
     five, five_reset = limits["five_hour"]
     week, _ = limits["seven_day"]
-    ring(d, 214, 20, (five or 0) / 100, RED if (five or 0) >= 80 else CORAL)
-    ring(d, 184, 12, (week or 0) / 100, BLUE)
-    centered(d, 120, "Claude", fonts.get(28), DIM)
-    centered(d, 160, pct(five), fonts.get(96, True), RED if (five or 0) >= 80 else TEXT)
-    centered(d, 278, t.get("face.fiveHour", "5 h"), fonts.get(24), DIM)
-    if five_reset:
-        centered(d, 316, t.get("face.resets", "resets %1").replace("%1", time.strftime("%H:%M", time.localtime(five_reset))),
-                 fonts.get(22), DIM)
-    centered(d, 352, t.get("face.week", "week %1").replace("%1", pct(week)), fonts.get(22), BLUE)
+    alarm = (five or 0) >= 80
+    gauge(d, 208, 24, (five or 0) / 100, RED if alarm else CLAUDE)
+    gauge(d, 178, 10, (week or 0) / 100, BLUE)
+    centered(d, 150, "Claude", fonts.get(26, True), CLAUDE)
+    centered(d, 230, pct(five), fonts.get(100, True), RED if alarm else TEXT)
+    centered(d, 300, t.get("face.fiveHour", "5-hour window"), fonts.get(22), DIM)
     if five is None:
-        centered(d, 230, t.get("face.noClaude", "no data"), fonts.get(20), DIM)
-    return ("claude", five, week, five_reset), img
+        centered(d, 336, t.get("face.noClaude", "no data"), fonts.get(19), DIM)
+    elif five_reset:
+        centered(d, 336, t.get("face.resets", "resets %1").replace(
+            "%1", time.strftime("%H:%M", time.localtime(five_reset))), fonts.get(20), DIM)
+    dot_label(d, 240, 412, BLUE, t.get("face.weekLabel", "Week"), pct(week), fonts)
+    return ("claude", five, week, five_reset), finish(img)
 
 
 def draw_claudito(d, cx, top, scale, hat_color, eyes=True):
@@ -409,66 +547,107 @@ def draw_claudito(d, cx, top, scale, hat_color, eyes=True):
     if hat_color:
         d.rectangle((cx - 14 * s, top, cx + 14 * s, top + 8 * s), fill=hat_color)
         d.rectangle((cx - 18 * s, top + 6 * s, cx + 18 * s, top + 9 * s), fill=hat_color)
-    d.rectangle(body, fill=CORAL)
-    d.rectangle((cx - 24 * s, top + 20 * s, cx - 20 * s, top + 26 * s), fill=CORAL)
-    d.rectangle((cx + 20 * s, top + 20 * s, cx + 24 * s, top + 26 * s), fill=CORAL)
+    d.rectangle(body, fill=CLAUDE)
+    d.rectangle((cx - 24 * s, top + 20 * s, cx - 20 * s, top + 26 * s), fill=CLAUDE)
+    d.rectangle((cx + 20 * s, top + 20 * s, cx + 24 * s, top + 26 * s), fill=CLAUDE)
+    eye = (20, 20, 26)
     if eyes:
-        d.rectangle((cx - 11 * s, top + 17 * s, cx - 6 * s, top + 23 * s), fill=BG)
-        d.rectangle((cx + 6 * s, top + 17 * s, cx + 11 * s, top + 23 * s), fill=BG)
+        d.rectangle((cx - 11 * s, top + 17 * s, cx - 6 * s, top + 23 * s), fill=eye)
+        d.rectangle((cx + 6 * s, top + 17 * s, cx + 11 * s, top + 23 * s), fill=eye)
     else:   # dormido
-        d.rectangle((cx - 12 * s, top + 21 * s, cx - 5 * s, top + 23 * s), fill=BG)
-        d.rectangle((cx + 5 * s, top + 21 * s, cx + 12 * s, top + 23 * s), fill=BG)
+        d.rectangle((cx - 12 * s, top + 21 * s, cx - 5 * s, top + 23 * s), fill=eye)
+        d.rectangle((cx + 5 * s, top + 21 * s, cx + 12 * s, top + 23 * s), fill=eye)
     for x in (-15, -6, 3, 12):
-        d.rectangle((cx + x * s, top + 38 * s, cx + (x + 3) * s, top + 44 * s), fill=CORAL)
+        d.rectangle((cx + x * s, top + 38 * s, cx + (x + 3) * s, top + 44 * s), fill=CLAUDE)
 
 
 def face_claudito(fonts, t, stats, now):
-    img, d = canvas((30, 42, 58))
+    """Claudito con el sombrero de lo que hace Claude Code y un aro de ese color."""
+    img, d = canvas()
     view = read_json(CLAUDITO_VIEW) or {}
     mode = view.get("mode") if isinstance(view.get("mode"), str) else "sleep"
     project = clip(view.get("project"), 24)
     hat = MODE_COLORS.get(mode)
-    blink = mode not in ("sleep",) and int(now) % 6 == 0
-    draw_claudito(d, SIZE // 2, 120, 4, hat, eyes=mode != "sleep" and not blink)
+    asleep = mode == "sleep"
+    blink = not asleep and int(now) % 6 == 0
+    arc(d, 226, 8, 0, 360, mix(hat, BG, 0.25) if hat else RING_BG)
+    if not asleep:
+        c = SIZE * K / 2
+        glow = Image.new("L", img.size, 0)
+        ImageDraw.Draw(glow).ellipse((c - 150 * K, c - 170 * K, c + 150 * K, c + 130 * K), fill=40)
+        img.paste(Image.new("RGB", img.size, hat or CLAUDE), (0, 0),
+                  glow.filter(ImageFilter.GaussianBlur(60 * K)))
+        d = ImageDraw.Draw(img, "RGBA")
+    draw_claudito(d, SIZE * K // 2, 112 * K, 4 * K, hat, eyes=not asleep and not blink)
     if mode == "waiting":
-        d.rectangle((318, 96, 350, 140), fill=CORAL)
-        centered_x = 334 - d.textlength("!", font=fonts.get(36, True)) / 2
-        d.text((centered_x, 98), "!", font=fonts.get(36, True), fill=BG)
+        f = fonts.get(36, True)
+        d.rounded_rectangle((318 * K, 88 * K, 352 * K, 136 * K), radius=8 * K, fill=CLAUDE)
+        d.text((335 * K, 112 * K), "!", font=f, fill=(20, 20, 26), anchor="mm")
     label = t.get("face.mode." + mode) or t.get("face.mode.sleep", "Zzz…")
-    centered(d, 316, clip(label, 22), fonts.get(30, True))
-    if project and mode not in ("sleep",):
-        centered(d, 358, project, fonts.get(22), DIM)
-    return ("claudito", mode, project, blink), img
+    centered(d, 334, clip(label, 22), fonts.get(32, True), DIM if asleep else TEXT)
+    if project and not asleep:
+        centered(d, 374, project, fonts.get(22), DIM)
+    return ("claudito", mode, project, blink), finish(img)
+
+
+def rounded_cover(art, size, radius):
+    cover = ImageOps.fit(art, (size, size), Image.LANCZOS)
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size - 1, size - 1), radius=radius, fill=255)
+    return cover, mask
 
 
 def face_music(fonts, t, stats, now, playing, art):
+    white, soft = (250, 248, 242), (214, 210, 200)
     if not playing:
         img, d = canvas()
-        d.ellipse((150, 120, 330, 300), outline=DIM, width=6)
-        d.ellipse((222, 192, 258, 228), fill=DIM)
-        centered(d, 330, t.get("face.nothing", "Nothing playing"), fonts.get(26), DIM)
-        return ("musica", None), img
+        c = SIZE * K / 2
+        y = 205 * K
+        for r, fill in ((104, mix(BG, TEXT, 0.10)), (86, None), (70, None), (54, None)):
+            box = (c - r * K, y - r * K, c + r * K, y + r * K)
+            if fill:
+                d.ellipse(box, fill=fill)
+            else:
+                d.ellipse(box, outline=RING_BG, width=2 * K)
+        d.ellipse((c - 32 * K, y - 32 * K, c + 32 * K, y + 32 * K), fill=CORAL)
+        d.ellipse((c - 6 * K, y - 6 * K, c + 6 * K, y + 6 * K), fill=BG)
+        centered(d, 358, t.get("face.nothing", "Nothing playing"), fonts.get(26), DIM)
+        return ("musica", None), finish(img)
+    big = SIZE * K
     if art is not None:
-        img = ImageOps.fit(art, (SIZE, SIZE), Image.LANCZOS)
+        bg = ImageOps.fit(art, (120, 120), Image.LANCZOS).filter(ImageFilter.GaussianBlur(10))
+        img = bg.resize((big, big), Image.BICUBIC)
     else:
-        img, _ = canvas((60, 40, 90))
+        img = Image.new("RGB", (big, big), mix(BG, (20, 20, 26), 0.6))
+    img = Image.blend(img, Image.new("RGB", img.size, (10, 10, 14)), 0.55)
     d = ImageDraw.Draw(img, "RGBA")
-    if art is None:
-        d.ellipse((160, 110, 320, 270), outline=TEXT, width=6)
-        d.ellipse((226, 176, 254, 204), fill=TEXT)
-    progress = (playing["position"] / playing["length"]) if playing["position"] and playing["length"] else 0
-    c, r = SIZE / 2, 230
-    d.arc((c - r, c - r, c + r, c + r), 0, 360, fill=(255, 255, 255, 70), width=8)
+    size, top = 212, 78
+    x0 = (SIZE - size) // 2
+    shadow = Image.new("L", img.size, 0)
+    ImageDraw.Draw(shadow).rounded_rectangle((x0 * K, (top + 8) * K, (x0 + size) * K, (top + size + 8) * K),
+                                             radius=20 * K, fill=150)
+    img.paste((0, 0, 0), (0, 0), shadow.resize((SIZE // 2, SIZE // 2)).filter(ImageFilter.GaussianBlur(7))
+              .resize(img.size, Image.BICUBIC))
+    d = ImageDraw.Draw(img, "RGBA")
+    if art is not None:
+        cover, mask = rounded_cover(art, size * K, 18 * K)
+        img.paste(cover, (x0 * K, top * K), mask)
+    else:
+        d.rounded_rectangle((x0 * K, top * K, (x0 + size) * K, (top + size) * K), radius=18 * K, fill=CORAL)
+        cx, cy = SIZE / 2 * K, (top + size / 2) * K
+        d.ellipse((cx - 50 * K, cy - 50 * K, cx + 50 * K, cy + 50 * K), outline=white, width=5 * K)
+        d.ellipse((cx - 12 * K, cy - 12 * K, cx + 12 * K, cy + 12 * K), fill=white)
+    pos, length = playing.get("position"), playing.get("length")
+    progress = (pos / length) if pos and length else 0
+    arc(d, 227, 6, 0, 360, (255, 255, 255, 50))
     if progress > 0:
-        d.arc((c - r, c - r, c + r, c + r), -90, -90 + 360 * min(1, progress), fill=(255, 255, 255, 255), width=8)
-    title, artist = playing["title"], playing["artist"]
-    tf, af = fonts.get(26, True), fonts.get(20)
-    w = max(d.textlength(title, font=tf), d.textlength(artist, font=af)) + 32
-    w = min(w, 360)
-    d.rectangle(((SIZE - w) / 2, 316, (SIZE + w) / 2, 392), fill=(20, 20, 26, 190))
-    centered(d, 324, clip(title, 24), tf)
-    centered(d, 358, clip(artist, 30), af, (216, 212, 198))
-    return ("musica", title, artist, playing["art"], round(progress * 60)), img
+        arc(d, 227, 6, -90, max(1.0, 360 * min(1, progress)), white)
+    centered(d, 330, clip(playing["title"], 24), fonts.get(28, True), white)
+    if playing["artist"]:
+        centered(d, 366, clip(playing["artist"], 30), fonts.get(21), soft)
+    if length:
+        centered(d, 404, "%s / %s" % (mmss(pos), mmss(length)), fonts.get(18), (180, 176, 168))
+    return ("musica", playing["title"], playing["artist"], playing["art"], round(progress * 120)), finish(img)
 
 
 # ---------- Archivos ----------
@@ -502,12 +681,25 @@ def lcd_settings():
         return {}
 
 
-def active_face(settings):
-    path = settings.get("ResPath", "")
+def face_of(path):
     for name in FACES:
         if path == face_path(name):
             return name
     return None
+
+
+def showing_now():
+    """Lo que el servicio tiene en la pantalla ahora (puede venir de una lista), o None si no lo dice."""
+    e = read_json(SHOWING)
+    return e.get("archivo") if isinstance(e, dict) and isinstance(e.get("archivo"), str) else None
+
+
+def active_face(settings, showing=None):
+    """La esfera que está en la pantalla. Primero lo que dice el servicio; si no
+    dice nada (versión vieja, parado), lo de encima o lo elegido."""
+    if showing:
+        return face_of(showing)
+    return face_of(settings.get("Encima") or "") or face_of(settings.get("ResPath", ""))
 
 
 def load_state():
@@ -525,14 +717,23 @@ def save_state(state):
     os.replace(tmp, STATE_FILE)
 
 
+def cli(*args):
+    """Llama al CLI de minipantalla. True si fue bien."""
+    if not os.access(TOOL, os.X_OK):
+        return False
+    try:
+        return subprocess.run([TOOL, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=20, check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def put(path, fit):
     """Pide al CLI de minipantalla que transmita path."""
-    if not os.access(TOOL, os.X_OK):
-        return
-    args = [TOOL, "poner", path]
+    args = ["poner", path]
     if fit in ("cover", "contain", "stretch"):
         args += ["--fit", fit]
-    subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=False)
+    cli(*args)
 
 
 # ---------- Servicio ----------
@@ -544,34 +745,46 @@ def run():
     t = catalog()
     keys = {}
     playing, music_at, silent_since = None, 0.0, None
-    first, put_at = True, 0.0
+    first, put_at, theme = True, 0.0, False
+    music_face = face_path("musica")
     while os.getppid() == parent:
         now = time.time()
+        redraw_all = first
+        stamp = theme_stamp()
+        if stamp != theme:                     # tema nuevo: todas con sus colores
+            theme = stamp
+            load_palette()
+            keys.clear()
+            redraw_all = True
         settings = lcd_settings()
-        active = active_face(settings)
+        active = active_face(settings, showing_now())
         state = load_state()
+        on_top = settings.get("Encima", "") == music_face
 
         if state["musicOverlay"] or active == "musica" or first:
             if first or music.due(now, music_at, active == "musica"):
                 playing, music_at = music.now_playing(), now
+        want_on_top = False
         if state["musicOverlay"]:
             if playing:
                 silent_since = None
                 if active != "musica":
-                    state["previous"] = settings.get("ResPath", "")
-                    save_state(state)
-                    active = "musica"
+                    active, want_on_top = "musica", True
                     keys.pop("musica", None)   # que esté al día antes de ponerla
             else:
                 silent_since = silent_since or now
-                if active == "musica" and state["previous"] and now - silent_since >= MUSIC_GONE_SECONDS:
-                    put(state["previous"], settings.get("Fit"))
-                    state["previous"] = ""
-                    save_state(state)
-                    active = active_face(lcd_settings())
+                if now - silent_since >= MUSIC_GONE_SECONDS:
+                    if on_top:
+                        cli("encima", "--quitar")
+                    elif state["previous"] and settings.get("ResPath") == music_face:   # CLI sin `encima`
+                        put(state["previous"], settings.get("Fit"))
+                        state["previous"] = ""
+                        save_state(state)
+        elif on_top:                           # se apagó "lo que suena" con la música encima
+            cli("encima", "--quitar")
 
         stats.update(active in ("reloj", "sistema"))
-        todo = FACES if first else ([active] if active else [])
+        todo = FACES if redraw_all else ([active] if active else [])
         for name in todo:
             if name == "reloj":
                 key, img = face_clock(fonts, t, stats, now)
@@ -587,9 +800,11 @@ def run():
             if keys.get(name) != key:
                 save(img, face_path(name))
                 keys[name] = key
-        if state["musicOverlay"] and playing and settings.get("ResPath") != face_path("musica") \
-                and now - put_at >= 10:   # no insistir cada segundo si la pantalla no está
-            put(face_path("musica"), "cover")
+        if want_on_top and now - put_at >= 10:     # no insistir cada segundo
+            if not cli("encima", music_face):      # CLI de antes, sin `encima`: como se hacía
+                state["previous"] = settings.get("ResPath", "")
+                save_state(state)
+                put(music_face, "cover")
             put_at = now
         first = False
         time.sleep(TICK)

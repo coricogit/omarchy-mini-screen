@@ -42,11 +42,56 @@ class Faces(unittest.TestCase):
                 self.assertIn("face.mode." + mode, cat, lang)
 
 
+class Design(unittest.TestCase):
+    def tearDown(self):
+        e.load_palette("/nonexistent")
+
+    def test_palette_from_theme(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
+            f.write('background = "#FFFCF0"\nforeground = "#100F0F"\nblue = "#205EA6"\n')
+        try:
+            e.load_palette(f.name)
+            self.assertEqual(e.BG, (255, 252, 240))
+            self.assertEqual(e.TEXT, (16, 15, 15))
+            self.assertEqual(e.BLUE, (32, 94, 166))
+            self.assertEqual(e.GREEN, e.DARK["green"])          # lo que el tema no trae
+        finally:
+            os.unlink(f.name)
+
+    def test_broken_theme_falls_back(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
+            f.write('background = "rojo"\n[[[')
+        try:
+            e.load_palette(f.name)
+            self.assertEqual(e.BG, e.DARK["bg"])
+        finally:
+            os.unlink(f.name)
+
+    def test_long_date(self):
+        lt = time.strptime("2026-12-04", "%Y-%m-%d")
+        es = {"face.days": "lunes,martes,miércoles,jueves,viernes,sábado,domingo",
+              "face.months": "enero,febrero,marzo,abril,mayo,junio,julio,agosto,septiembre,octubre,noviembre,diciembre",
+              "face.date": "%1 de %2"}
+        self.assertEqual(e.long_date(es, lt), ("viernes", "4 de diciembre"))
+        self.assertEqual(e.long_date({}, lt), ("Friday", "December 4"))
+
+    def test_gauges_at_the_edges(self):
+        img, d = e.canvas()
+        for f in (None, -1, 0, 0.0001, 0.5, 1, 7):
+            e.gauge(d, 200, 18, f, e.BLUE)
+            e.ring(d, 220, 6, f, e.BLUE)
+        self.assertEqual(e.finish(img).size, (e.SIZE, e.SIZE))
+
+
 class Files(unittest.TestCase):
     def test_active_face(self):
         self.assertEqual(e.active_face({"ResPath": e.face_path("reloj")}), "reloj")
         self.assertIsNone(e.active_face({"ResPath": "/x/reloj.png"}))
         self.assertIsNone(e.active_face({}))
+        on_top = {"ResPath": e.face_path("reloj"), "Encima": e.face_path("musica")}
+        self.assertEqual(e.active_face(on_top), "musica")
+        self.assertEqual(e.active_face(on_top, e.face_path("sistema")), "sistema")   # lo dice el servicio
+        self.assertIsNone(e.active_face(on_top, "/home/x/gato.gif"))
 
     def test_state_and_save(self):
         with tempfile.TemporaryDirectory() as d:

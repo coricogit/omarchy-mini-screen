@@ -10,12 +10,15 @@ fills it without keeping the proportions), or pick a rotation (0°, 90°, 180°,
 270°). The panel also shows whether the screen is
 plugged in and whether it is streaming.
 
-**Live faces** go next to your pictures: a clock with CPU and GPU rings, system
-use and temperatures, your Claude plan limits, Claudito with the hat of what
+**Live faces** go next to your pictures: a watch face with the minutes of the hour,
+the date and CPU and GPU use, system gauges with the CPU temperature, your Claude plan limits, Claudito with the hat of what
 Claude Code is doing (those two need
 [Claudito](https://github.com/coricogit/omarchy-claudito)) and the cover of
 what's playing. The plugin's service (`esferas.py`) draws them with Pillow
-and redraws only the one on the screen, when something on it changes. Turn on
+and redraws only the one on the screen, when something on it changes. They take
+their colors from the current Omarchy theme and repaint when you change it.
+With a recent minipantalla CLI the cover goes on top with `minipantalla encima`,
+so a playlist (`minipantalla lista`) keeps going underneath. Turn on
 **Show what's playing** and, while music plays, its cover goes over your
 picture and comes back off when it stops. It listens to the players' MPRIS
 signals, so it asks what's playing only when something changes. Covers come from the player over
