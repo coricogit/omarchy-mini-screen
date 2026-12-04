@@ -50,7 +50,7 @@ Without the CLI, the panel still opens but tells you it's missing.
 2. Install the CLI and service, pinned to the reviewed commit. This also installs the dependencies and the udev rule, and leaves the widget from step 1 untouched:
 
    ```bash
-   git clone https://github.com/coricogit/minipantalla.git ~/minipantalla && git -C ~/minipantalla checkout --detach 18f2da3127411d5289103e47d6241de6dee360ab && ~/minipantalla/install.sh
+   git clone https://github.com/coricogit/minipantalla.git ~/minipantalla && git -C ~/minipantalla checkout --detach 0fe84b01505aaad368c2e8fa6f8c23c902456bf1 && ~/minipantalla/install.sh
    ```
 
 Put your media in `~/Pictures/minipantalla`, or set `MINIPANTALLA_DIR` to use another folder.
