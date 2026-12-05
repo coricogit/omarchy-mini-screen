@@ -472,11 +472,14 @@ class Music:
 
 # ---------- Esferas ----------
 
-def face_clock(fonts, t, stats, now):
+def face_clock(fonts, t, stats, now, known=None):
     """Esfera de reloj: marcas de minutos (las ya pasadas de esta hora, en color),
     la hora grande, el día y la fecha, y CPU y GPU abajo."""
-    img, d = canvas()
     lt = time.localtime(now)
+    key = ("reloj", time.strftime("%H:%M %d", lt), round((stats.cpu or 0) / 3), round((stats.gpu or 0) / 3))
+    if key == known:
+        return key, None
+    img, d = canvas()
     c = SIZE * K / 2
     for i in range(60):
         hour = i % 5 == 0
@@ -494,16 +497,19 @@ def face_clock(fonts, t, stats, now):
     centered(d, 314, date, fonts.get(26))
     dot_label(d, 180, 372, BLUE, "CPU", pct(stats.cpu), fonts)
     dot_label(d, 300, 372, CORAL, "GPU", pct(stats.gpu), fonts)
-    key = ("reloj", time.strftime("%H:%M %d", lt), round((stats.cpu or 0) / 3), round((stats.gpu or 0) / 3))
     return key, finish(img)
 
 
-def face_system(fonts, t, stats, now):
+def face_system(fonts, t, stats, now, known=None):
     """Tres indicadores (CPU, RAM, GPU), la temperatura de la CPU en el centro
     y la leyenda en el hueco de abajo."""
-    img, d = canvas()
     ram = stats.ram()
     temp = stats.cpu_temp()
+    key = ("sistema", round((stats.cpu or 0) / 3), round((ram or 0) / 3), round((stats.gpu or 0) / 3),
+           round(temp or 0), round(stats.gpu_temp or 0))
+    if key == known:
+        return key, None
+    img, d = canvas()
     gauge(d, 212, 18, (stats.cpu or 0) / 100, BLUE)
     gauge(d, 186, 18, (ram or 0) / 100, GREEN)
     gauge(d, 160, 18, (stats.gpu or 0) / 100, CORAL)
@@ -515,16 +521,17 @@ def face_system(fonts, t, stats, now):
     dot_label(d, 172, 410, BLUE, "CPU", pct(stats.cpu), fonts)
     dot_label(d, 308, 410, GREEN, "RAM", pct(ram), fonts)
     dot_label(d, 240, 442, CORAL, "GPU", pct(stats.gpu), fonts)
-    key = ("sistema", round((stats.cpu or 0) / 3), round((ram or 0) / 3), round((stats.gpu or 0) / 3),
-           round(temp or 0), round(stats.gpu_temp or 0))
     return key, finish(img)
 
 
-def face_claude(fonts, t, stats, now):
-    img, d = canvas()
+def face_claude(fonts, t, stats, now, known=None):
     limits = claude_limits(now)
     five, five_reset = limits["five_hour"]
     week, _ = limits["seven_day"]
+    key = ("claude", five, week, five_reset)
+    if key == known:
+        return key, None
+    img, d = canvas()
     alarm = (five or 0) >= 80
     gauge(d, 208, 24, (five or 0) / 100, RED if alarm else CLAUDE)
     gauge(d, 178, 10, (week or 0) / 100, BLUE)
@@ -537,7 +544,7 @@ def face_claude(fonts, t, stats, now):
         centered(d, 336, t.get("face.resets", "resets %1").replace(
             "%1", time.strftime("%H:%M", time.localtime(five_reset))), fonts.get(20), DIM)
     dot_label(d, 240, 412, BLUE, t.get("face.weekLabel", "Week"), pct(week), fonts)
-    return ("claude", five, week, five_reset), finish(img)
+    return key, finish(img)
 
 
 def draw_claudito(d, cx, top, scale, hat_color, eyes=True):
@@ -561,15 +568,18 @@ def draw_claudito(d, cx, top, scale, hat_color, eyes=True):
         d.rectangle((cx + x * s, top + 38 * s, cx + (x + 3) * s, top + 44 * s), fill=CLAUDE)
 
 
-def face_claudito(fonts, t, stats, now):
+def face_claudito(fonts, t, stats, now, known=None):
     """Claudito con el sombrero de lo que hace Claude Code y un aro de ese color."""
-    img, d = canvas()
     view = read_json(CLAUDITO_VIEW) or {}
     mode = view.get("mode") if isinstance(view.get("mode"), str) else "sleep"
     project = clip(view.get("project"), 24)
     hat = MODE_COLORS.get(mode)
     asleep = mode == "sleep"
     blink = not asleep and int(now) % 6 == 0
+    key = ("claudito", mode, project, blink)
+    if key == known:
+        return key, None
+    img, d = canvas()
     arc(d, 226, 8, 0, 360, mix(hat, BG, 0.25) if hat else RING_BG)
     if not asleep:
         c = SIZE * K / 2
@@ -587,7 +597,7 @@ def face_claudito(fonts, t, stats, now):
     centered(d, 334, clip(label, 22), fonts.get(32, True), DIM if asleep else TEXT)
     if project and not asleep:
         centered(d, 374, project, fonts.get(22), DIM)
-    return ("claudito", mode, project, blink), finish(img)
+    return key, finish(img)
 
 
 def rounded_cover(art, size, radius):
@@ -597,9 +607,11 @@ def rounded_cover(art, size, radius):
     return cover, mask
 
 
-def face_music(fonts, t, stats, now, playing, art):
+def face_music(fonts, t, stats, now, playing, art, known=None):
     white, soft = (250, 248, 242), (214, 210, 200)
     if not playing:
+        if known == ("musica", None):
+            return known, None
         img, d = canvas()
         c = SIZE * K / 2
         y = 205 * K
@@ -613,6 +625,11 @@ def face_music(fonts, t, stats, now, playing, art):
         d.ellipse((c - 6 * K, y - 6 * K, c + 6 * K, y + 6 * K), fill=BG)
         centered(d, 358, t.get("face.nothing", "Nothing playing"), fonts.get(26), DIM)
         return ("musica", None), finish(img)
+    pos, length = playing.get("position"), playing.get("length")
+    progress = (pos / length) if pos and length else 0
+    key = ("musica", playing["title"], playing["artist"], playing["art"], round(progress * 120))
+    if key == known:
+        return key, None
     big = SIZE * K
     if art is not None:
         bg = ImageOps.fit(art, (120, 120), Image.LANCZOS).filter(ImageFilter.GaussianBlur(10))
@@ -637,8 +654,6 @@ def face_music(fonts, t, stats, now, playing, art):
         cx, cy = SIZE / 2 * K, (top + size / 2) * K
         d.ellipse((cx - 50 * K, cy - 50 * K, cx + 50 * K, cy + 50 * K), outline=white, width=5 * K)
         d.ellipse((cx - 12 * K, cy - 12 * K, cx + 12 * K, cy + 12 * K), fill=white)
-    pos, length = playing.get("position"), playing.get("length")
-    progress = (pos / length) if pos and length else 0
     arc(d, 227, 6, 0, 360, (255, 255, 255, 50))
     if progress > 0:
         arc(d, 227, 6, -90, max(1.0, 360 * min(1, progress)), white)
@@ -647,7 +662,7 @@ def face_music(fonts, t, stats, now, playing, art):
         centered(d, 366, clip(playing["artist"], 30), fonts.get(21), soft)
     if length:
         centered(d, 404, "%s / %s" % (mmss(pos), mmss(length)), fonts.get(18), (180, 176, 168))
-    return ("musica", playing["title"], playing["artist"], playing["art"], round(progress * 120)), finish(img)
+    return key, finish(img)
 
 
 # ---------- Archivos ----------
@@ -786,18 +801,21 @@ def run():
         stats.update(active in ("reloj", "sistema"))
         todo = FACES if redraw_all else ([active] if active else [])
         for name in todo:
+            # Cada esfera calcula primero su clave y solo se dibuja si cambió:
+            # dibujarla a tamaño K y reducirla es lo caro de cada vuelta.
+            known = keys.get(name)
             if name == "reloj":
-                key, img = face_clock(fonts, t, stats, now)
+                key, img = face_clock(fonts, t, stats, now, known)
             elif name == "sistema":
-                key, img = face_system(fonts, t, stats, now)
+                key, img = face_system(fonts, t, stats, now, known)
             elif name == "claude":
-                key, img = face_claude(fonts, t, stats, now)
+                key, img = face_claude(fonts, t, stats, now, known)
             elif name == "claudito":
-                key, img = face_claudito(fonts, t, stats, now)
+                key, img = face_claudito(fonts, t, stats, now, known)
             else:
                 art = music.artwork(playing["art"]) if playing and playing["art"] else None
-                key, img = face_music(fonts, t, stats, now, playing, art)
-            if keys.get(name) != key:
+                key, img = face_music(fonts, t, stats, now, playing, art, known)
+            if img is not None:
                 save(img, face_path(name))
                 keys[name] = key
         if want_on_top and now - put_at >= 10:     # no insistir cada segundo

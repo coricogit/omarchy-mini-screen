@@ -34,6 +34,22 @@ class Faces(unittest.TestCase):
         b = e.face_clock(self.fonts, self.t, self.stats, now + 1)[0]
         self.assertEqual(a, b)
 
+    def test_unchanged_face_is_not_drawn_again(self):
+        now = 1_000_000.0
+        playing = {"title": "Song", "artist": "A", "art": "", "position": 10, "length": 100}
+        faces = (lambda known: e.face_clock(self.fonts, self.t, self.stats, now, known),
+                 lambda known: e.face_system(self.fonts, self.t, self.stats, now, known),
+                 lambda known: e.face_claude(self.fonts, self.t, self.stats, now, known),
+                 lambda known: e.face_claudito(self.fonts, self.t, self.stats, now, known),
+                 lambda known: e.face_music(self.fonts, self.t, self.stats, now, playing, None, known),
+                 lambda known: e.face_music(self.fonts, self.t, self.stats, now, None, None, known))
+        for face in faces:
+            key, img = face(None)
+            self.assertIsNotNone(img)
+            again, img = face(key)
+            self.assertEqual(again, key)
+            self.assertIsNone(img)
+
     def test_every_mode_has_a_caption(self):
         for lang in ("en", "es"):
             with open(os.path.join(e.HERE, "i18n", lang + ".json"), encoding="utf-8") as f:
