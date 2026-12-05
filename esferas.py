@@ -63,6 +63,7 @@ STATUSLINE = os.path.join(RUNTIME, "claudito", "statusline.json")
 FACES = ("reloj", "sistema", "claude", "claudito", "musica")
 SIZE = 480
 TICK = 1.0
+LIVE_EVERY = 3.0       # the system face's numbers move all the time: redraw it at most this often
 MUSIC_EVERY = 2.0      # with the music face on the screen (its bar moves)
 MUSIC_SAFETY = 60.0    # without it, only in case a signal was missed
 MUSIC_GONE_SECONDS = 6     # this long silent and the music face leaves the screen
@@ -758,7 +759,7 @@ def run():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     fonts, stats, music = Fonts(), Stats(), Music()
     t = catalog()
-    keys = {}
+    keys, drawn_at = {}, {}
     playing, music_at, silent_since = None, 0.0, None
     first, put_at, theme = True, 0.0, False
     music_face = face_path("musica")
@@ -801,6 +802,8 @@ def run():
         stats.update(active in ("reloj", "sistema"))
         todo = FACES if redraw_all else ([active] if active else [])
         for name in todo:
+            if name == "sistema" and not redraw_all and now - drawn_at.get(name, 0) < LIVE_EVERY:
+                continue
             # Each face works out its key first and is drawn only if it changed:
             # drawing it at K times the size and scaling down is what costs.
             known = keys.get(name)
@@ -818,6 +821,7 @@ def run():
             if img is not None:
                 save(img, face_path(name))
                 keys[name] = key
+                drawn_at[name] = now
         if want_on_top and now - put_at >= 10:     # don't retry every second
             if not cli("encima", music_face):      # an older CLI without `encima`: the old way
                 state["previous"] = settings.get("ResPath", "")
