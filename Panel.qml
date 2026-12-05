@@ -6,10 +6,10 @@ import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
 
-// Mini pantalla USB AX206 2.1" (2a55:9990). El panel solo lista la carpeta y
-// lanza `minipantalla poner/rotar` (instantáneo: solo cambia el ajuste y el
-// servicio minipantalla.service lo transmite en vivo); el estado lo lee
-// lcdstate.py sin abrir el USB.
+// AX206 2.1" USB mini screen (2a55:9990). The panel only lists the folder and
+// runs `minipantalla poner/rotar` (instant: it only changes the setting, and
+// minipantalla.service sends it live); lcdstate.py reads the state without
+// opening the USB device.
 Panel {
   id: root
   moduleName: "corico.minipantalla"
@@ -18,7 +18,7 @@ Panel {
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   readonly property string backend: String(Qt.resolvedUrl("lcdstate.py")).replace(/^file:\/\//, "")
-  // El CLI; lcdstate.py dice dónde está (~/.local/bin o /usr/bin si vino en paquete).
+  // The CLI; lcdstate.py says where it is (~/.local/bin, or /usr/bin from the package).
   property string tool: Quickshell.env("HOME") + "/.local/bin/minipantalla"
 
   property bool connected: false
@@ -28,11 +28,11 @@ Panel {
   property int rotation: 0
   property bool streaming: false
   property bool installed: true
-  // Esferas en vivo que dibuja esferas.py: [{ name, path }], y si la música va encima.
+  // Live faces drawn by esferas.py: [{ name, path }], and whether music goes on top.
   property var faces: []
   property bool musicOverlay: false
 
-  // Una sola operación USB a la vez: guardar y rotar comparten `busy`.
+  // One USB operation at a time: saving and rotating share `busy`.
   property bool busy: false
   property string busyKind: ""
   property string busyFile: ""
@@ -41,8 +41,8 @@ Panel {
   property bool statusError: false
 
   readonly property var rotations: [0, 1, 2, 3]
-  // cover = recorta para llenar el círculo, contain = encaja entero con bordes,
-  // stretch = estira a 480×480.
+  // cover = crops to fill the circle, contain = fits it whole with borders,
+  // stretch = stretches to 480×480.
   property string fit: "cover"
   readonly property var fits: ["cover", "contain", "stretch"]
   readonly property var fitIcons: ({ cover: "󰩨", contain: "󰊓", stretch: "󰁌" })
@@ -74,7 +74,7 @@ Panel {
     return String(path || "").split("/").pop()
   }
 
-  // La última línea útil de stderr: el CLI escribe "error: ...".
+  // The last useful line of stderr: the CLI writes "error: ...".
   function errorLine(text) {
     var lines = String(text || "").split("\n").filter(function(l) { return l.trim() !== "" })
     var last = lines.length ? lines[lines.length - 1].trim() : ""
@@ -88,12 +88,12 @@ Panel {
     root.busyFile = path
     root.progress = 0
     root.status = ""
-    // Conserva el ajuste elegido al cambiar de archivo.
+    // Keeps the chosen fit when the file changes.
     usbProc.command = [root.tool, "poner", path, "--fit", root.fit]
     usbProc.running = true
   }
 
-  // Vuelve a poner el archivo actual con otro ajuste (el servicio lo cambia en vivo).
+  // Puts the current file up again with another fit (the service changes it live).
   function setFit(f) {
     if (root.busy || !root.connected || !root.installed || f === root.fit) return
     if (root.fits.indexOf(f) < 0) return
@@ -170,7 +170,7 @@ Panel {
 
   Process {
     id: usbProc
-    // El CLI informa el progreso con "\r  saving...  42%".
+    // The CLI reports progress as "\r  saving...  42%".
     stdout: SplitParser {
       splitMarker: "\r"
       onRead: function(data) {
@@ -180,7 +180,7 @@ Panel {
     }
     stderr: StdioCollector { id: usbErr; waitForEnd: true }
     onExited: function(exitCode, exitStatus) {
-      // Deja que stderr termine de llegar antes de leerlo.
+      // Lets stderr finish arriving before reading it.
       var code = exitCode
       Qt.callLater(function() { root.finish(code) })
     }
@@ -224,7 +224,7 @@ Panel {
           width: scrollArea.availableWidth
           spacing: Style.space(14)
 
-          // ---------- Cabecera ----------
+          // ---------- Header ----------
           Item {
             width: parent.width
             implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight)
@@ -274,7 +274,7 @@ Panel {
             }
           }
 
-          // ---------- Falta el CLI ----------
+          // ---------- CLI missing ----------
           Text {
             visible: !root.installed
             textFormat: Text.PlainText
@@ -286,7 +286,7 @@ Panel {
             width: parent.width
           }
 
-          // ---------- Progreso / resultado ----------
+          // ---------- Progress / result ----------
           Rectangle {
             visible: root.busy || root.status !== ""
             width: parent.width
@@ -335,7 +335,7 @@ Panel {
             }
           }
 
-          // ---------- Esferas en vivo ----------
+          // ---------- Live faces ----------
           Column {
             visible: root.faces.length > 0
             width: parent.width
@@ -391,7 +391,7 @@ Panel {
             foreground: root.bar.foreground
           }
 
-          // ---------- Archivos ----------
+          // ---------- Files ----------
           Column {
             width: parent.width
             spacing: Style.space(10)
@@ -459,7 +459,7 @@ Panel {
 
           PanelSeparator { foreground: root.bar.foreground }
 
-          // ---------- Ajuste ----------
+          // ---------- Fit ----------
           Column {
             width: parent.width
             spacing: Style.space(10)
@@ -500,7 +500,7 @@ Panel {
 
           PanelSeparator { foreground: root.bar.foreground }
 
-          // ---------- Rotación ----------
+          // ---------- Rotation ----------
           Column {
             width: parent.width
             spacing: Style.space(10)
@@ -542,7 +542,7 @@ Panel {
     }
   }
 
-  // Miniatura de un archivo: clic para ponerlo en la pantalla.
+  // A file's thumbnail: click to put it on the screen.
   component MediaTile: Rectangle {
     id: tile
     property var file: ({})

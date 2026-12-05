@@ -6,7 +6,7 @@ import tempfile
 import time
 import unittest
 
-sys.dont_write_bytecode = True   # un .pyc en la carpeta del plugin recarga la shell
+sys.dont_write_bytecode = True   # a .pyc in the plugin folder reloads the shell
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import esferas as e  # noqa: E402
 
@@ -70,7 +70,7 @@ class Design(unittest.TestCase):
             self.assertEqual(e.BG, (255, 252, 240))
             self.assertEqual(e.TEXT, (16, 15, 15))
             self.assertEqual(e.BLUE, (32, 94, 166))
-            self.assertEqual(e.GREEN, e.DARK["green"])          # lo que el tema no trae
+            self.assertEqual(e.GREEN, e.DARK["green"])          # what the theme doesn't have
         finally:
             os.unlink(f.name)
 
@@ -106,7 +106,7 @@ class Files(unittest.TestCase):
         self.assertIsNone(e.active_face({}))
         on_top = {"ResPath": e.face_path("reloj"), "Encima": e.face_path("musica")}
         self.assertEqual(e.active_face(on_top), "musica")
-        self.assertEqual(e.active_face(on_top, e.face_path("sistema")), "sistema")   # lo dice el servicio
+        self.assertEqual(e.active_face(on_top, e.face_path("sistema")), "sistema")   # the service says so
         self.assertIsNone(e.active_face(on_top, "/home/x/gato.gif"))
 
     def test_state_and_save(self):

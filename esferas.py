@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
-"""Esferas en vivo para la mini pantalla redonda.
+"""Live faces for the round mini screen.
 
-Lo arranca el servicio del plugin (Esferas.qml). Dibuja con Pillow cinco
-esferas de 480×480 en ~/.cache/corico.minipantalla/esferas/:
+Started by the plugin's service (Esferas.qml). Draws five 480×480 faces with
+Pillow into ~/.cache/corico.minipantalla/esferas/:
 
-    reloj      la hora, con el uso de CPU y GPU en dos anillos
-    sistema    CPU, RAM y GPU, con sus temperaturas
-    claude     tus límites del plan de Claude (necesita Claudito)
-    claudito   Claudito con el sombrero de lo que hace Claude Code
-    musica     la portada de lo que suena (MPRIS) y su avance en el borde
+    reloj      the time, with CPU and GPU use in two rings
+    sistema    CPU, RAM and GPU, with their temperatures
+    claude     your Claude plan limits (needs Claudito)
+    claudito   Claudito wearing the hat of what Claude Code is doing
+    musica     the cover of what's playing (MPRIS) and its progress round the edge
 
-Al empezar dibuja todas una vez, para que el panel pueda elegirlas como un
-archivo más. Después solo redibuja la que está en la pantalla, y solo cuando
-cambia algo visible; el servicio de minipantalla ve el archivo nuevo y lo
-transmite. Con "lo que suena encima" activado, al sonar música pone la esfera
-de música y al parar vuelve a tu imagen.
+At the start it draws them all once, so the panel can pick them like any other
+file. After that it redraws only the one on the screen, and only when something
+visible changes; the minipantalla service sees the new file and sends it.
+With "what's playing on top" on, music puts the music face up and, when it
+stops, your picture comes back.
 
-    esferas.py                        el servicio
+    esferas.py                        the service
     esferas.py set musicOverlay on|off
 """
 import sys
 
-sys.dont_write_bytecode = True   # archivos nuevos en la carpeta del plugin recargan la shell
+sys.dont_write_bytecode = True   # new files in the plugin folder reload the shell
 
 import configparser  # noqa: E402
 import io  # noqa: E402
@@ -45,11 +45,11 @@ STATE_DIR = os.path.join(HOME, ".local", "state", "corico.minipantalla")
 STATE_FILE = os.path.join(STATE_DIR, "esferas.json")
 LCD_SETTINGS = os.path.join(HOME, ".config", "AppotechLCD", "settings.ini")
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-SHOWING = os.path.join(RUNTIME, "minipantalla", "estado.json")   # lo escribe el servicio de minipantalla
+SHOWING = os.path.join(RUNTIME, "minipantalla", "estado.json")   # written by the minipantalla service
 
 
 def find_tool():
-    """El CLI: el de su ./install.sh (~/.local/bin) o el del paquete (/usr/bin)."""
+    """The CLI: the one its ./install.sh puts in ~/.local/bin, or the package's in /usr/bin."""
     local = os.path.join(HOME, ".local", "bin", "minipantalla")
     if os.access(local, os.X_OK):
         return local
@@ -63,18 +63,18 @@ STATUSLINE = os.path.join(RUNTIME, "claudito", "statusline.json")
 FACES = ("reloj", "sistema", "claude", "claudito", "musica")
 SIZE = 480
 TICK = 1.0
-MUSIC_EVERY = 2.0      # con la esfera de música en pantalla (la barra avanza)
-MUSIC_SAFETY = 60.0    # sin ella, solo por si se perdió alguna señal
-MUSIC_GONE_SECONDS = 6     # tanto sin sonar y la esfera de música deja la pantalla
+MUSIC_EVERY = 2.0      # with the music face on the screen (its bar moves)
+MUSIC_SAFETY = 60.0    # without it, only in case a signal was missed
+MUSIC_GONE_SECONDS = 6     # this long silent and the music face leaves the screen
 ART_MAX_BYTES = 3 * 1024 * 1024
 ART_TIMEOUT = 5
 
-# Colores: los del tema de Omarchy (colors.toml), o estos si no hay tema.
+# Colors: the Omarchy theme's (colors.toml), or these without a theme.
 THEME_FILES = (os.path.join(HOME, ".local", "state", "omarchy", "current", "theme", "colors.toml"),
                os.path.join(HOME, ".config", "omarchy", "current", "theme", "colors.toml"))
 DARK = {"bg": (20, 20, 26), "text": (244, 241, 230), "blue": (95, 179, 240), "coral": (238, 126, 85),
         "green": (62, 155, 110), "amber": (242, 179, 61), "red": (230, 80, 70)}
-CLAUDE = (217, 119, 87)   # Claudito es de este color con cualquier tema
+CLAUDE = (217, 119, 87)   # Claudito is this color whatever the theme
 
 BG, RING_BG, TEXT, DIM = DARK["bg"], (44, 43, 51), DARK["text"], (170, 166, 154)
 BLUE, CORAL, GREEN, AMBER, RED = DARK["blue"], DARK["coral"], DARK["green"], DARK["amber"], DARK["red"]
@@ -104,7 +104,7 @@ def theme_stamp():
 
 
 def load_palette(path=None):
-    """Toma los colores del tema (o los oscuros de siempre)."""
+    """Takes the theme's colors (or the usual dark ones)."""
     global BG, RING_BG, TEXT, DIM, BLUE, CORAL, GREEN, AMBER, RED
     colors = {}
     path = path or theme_file()
@@ -140,7 +140,7 @@ MODE_COLORS = {
 }
 
 
-# ---------- Textos ----------
+# ---------- Text ----------
 
 def language():
     try:
@@ -152,7 +152,7 @@ def language():
 
 
 def catalog():
-    """Los textos del plugin en el idioma de Omarchy, con el inglés debajo."""
+    """The plugin's strings in Omarchy's language, with English underneath."""
     out = {}
     lang = language()
     for name in ("en", lang.split("-")[0], lang):
@@ -164,7 +164,7 @@ def catalog():
     return out
 
 
-# ---------- Dibujo ----------
+# ---------- Drawing ----------
 
 def font_path(bold):
     try:
@@ -189,8 +189,8 @@ class Fonts:
         return self.cache[key]
 
 
-K = 3                  # se dibuja a 3× y se reduce al final: bordes suaves
-GAUGE = (135, 270)     # los indicadores empiezan abajo a la izquierda y dejan libre la parte de abajo
+K = 3                  # drawn at 3× and scaled down at the end: smooth edges
+GAUGE = (135, 270)     # gauges start at the bottom left and leave the bottom free
 
 
 def canvas(bg=None):
@@ -203,7 +203,7 @@ def finish(img):
 
 
 def arc(d, r, width, start, sweep, color):
-    """Arco con las puntas redondas. r es el radio de su línea central (en px de 480)."""
+    """An arc with round ends. r is the radius of its center line (in 480 px)."""
     if sweep <= 0:
         return
     c, w = SIZE * K / 2, width * K
@@ -225,7 +225,7 @@ def gauge(d, r, width, fraction, color, start=GAUGE[0], sweep=GAUGE[1]):
 
 
 def ring(d, radius, width, fraction, color):
-    """Anillo completo que empieza arriba (lo usa la barra de la música)."""
+    """A full ring starting at the top (the music bar uses it)."""
     gauge(d, radius, width, fraction, color, -90, 360)
 
 
@@ -265,7 +265,7 @@ def mmss(seconds):
 
 
 def long_date(t, lt):
-    """'Thursday' y 'December 4' (o 'jueves' y '4 de diciembre'), con los nombres del catálogo."""
+    """'Thursday' and 'December 4' (or 'jueves' and '4 de diciembre'), with the catalog's names."""
     days = (t.get("face.days") or "Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday").split(",")
     months = (t.get("face.months") or "January,February,March,April,May,June,July,August,September,"
               "October,November,December").split(",")
@@ -274,10 +274,10 @@ def long_date(t, lt):
     return day, (t.get("face.date") or "%2 %1").replace("%1", str(lt.tm_mday)).replace("%2", month)
 
 
-# ---------- Datos ----------
+# ---------- Data ----------
 
 class Stats:
-    """CPU, RAM, GPU y temperaturas, leídos sin abrir nada pesado."""
+    """CPU, RAM, GPU and temperatures, read without starting anything heavy."""
 
     def __init__(self):
         self.prev = None
@@ -313,7 +313,7 @@ class Stats:
             except (OSError, ValueError):
                 continue
         if self.nvidia is None and os.access("/usr/bin/nvidia-smi", os.X_OK):
-            try:   # un solo proceso que informa cada 2 s, en vez de uno por lectura
+            try:   # one process reporting every 2 s, instead of one per reading
                 self.nvidia = subprocess.Popen(
                     ["/usr/bin/nvidia-smi", "--query-gpu=utilization.gpu,temperature.gpu",
                      "--format=csv,noheader,nounits", "-l", "2"],
@@ -378,7 +378,7 @@ def claude_limits(now):
 
 
 class Music:
-    """Lo que suena, por MPRIS (sesión de D-Bus)."""
+    """What's playing, over MPRIS (the D-Bus session bus)."""
 
     def __init__(self):
         self.bus = None
@@ -388,14 +388,14 @@ class Music:
         self.listening = self.listen()
 
     def listen(self):
-        """Escucha en otro hilo los avisos de los reproductores (empieza,
-        pausa, cambia de canción, se cierra), para no preguntar a ciegas.
-        False si no se puede: entonces se pregunta como antes."""
+        """Listens on another thread to the players' signals (start, pause,
+        track change, close), so as not to ask blindly. False if it can't:
+        then it asks as before."""
         try:
             import dbus
             from dbus.mainloop.glib import DBusGMainLoop
             from gi.repository import GLib
-            # Guardada en el objeto: si fuera local, se cerraría al salir de aquí.
+            # Kept on the object: a local one would close on leaving here.
             self.signal_bus = bus = dbus.SessionBus(private=True, mainloop=DBusGMainLoop())
             bus.add_signal_receiver(lambda *a, **k: self.changed.set(), signal_name="PropertiesChanged",
                                     dbus_interface="org.freedesktop.DBus.Properties",
@@ -405,11 +405,11 @@ class Music:
                                     dbus_interface="org.freedesktop.DBus")
             threading.Thread(target=GLib.MainLoop().run, daemon=True).start()
             return True
-        except Exception:   # noqa: BLE001 - sin GLib o sin D-Bus
+        except Exception:   # noqa: BLE001 - no GLib or no D-Bus
             return False
 
     def due(self, now, last, on_screen):
-        """Si toca volver a preguntar qué suena."""
+        """Whether it's time to ask again what's playing."""
         if on_screen:
             return now - last >= MUSIC_EVERY
         if not self.listening:
@@ -417,7 +417,7 @@ class Music:
         return self.changed.is_set() or now - last >= MUSIC_SAFETY
 
     def now_playing(self):
-        """{title, artist, art, position, length} del reproductor que suena, o None."""
+        """{title, artist, art, position, length} of the player that's playing, or None."""
         self.changed.clear()
         try:
             import dbus
@@ -434,7 +434,7 @@ class Music:
                 meta = props.Get(p, "Metadata")
                 try:
                     position = int(props.Get(p, "Position")) / 1e6
-                except Exception:   # noqa: BLE001 - no todos lo dan
+                except Exception:   # noqa: BLE001 - not every player gives it
                     position = None
                 length = int(meta.get("mpris:length", 0)) / 1e6 or None
                 artists = meta.get("xesam:artist") or []
@@ -442,12 +442,12 @@ class Music:
                         "artist": clip(", ".join(str(a) for a in artists), 40),
                         "art": str(meta.get("mpris:artUrl", "")),
                         "position": position, "length": length}
-        except Exception:   # noqa: BLE001 - D-Bus caído, reproductor que se cierra a medias
+        except Exception:   # noqa: BLE001 - D-Bus gone, a player closing halfway
             self.bus = None
         return None
 
     def artwork(self, url):
-        """La portada como imagen, o None. Solo file:// y https://, con tope de tamaño."""
+        """The cover as an image, or None. Only file:// and https://, with a size cap."""
         if url == self.art_url:
             return self.art
         img = None
@@ -464,17 +464,17 @@ class Music:
                         if len(data) <= ART_MAX_BYTES:
                             img = Image.open(io.BytesIO(data))
                             img.load()
-        except Exception:   # noqa: BLE001 - portada rota o inaccesible: se dibuja un disco
+        except Exception:   # noqa: BLE001 - broken or unreachable cover: a disc is drawn
             img = None
         self.art_url, self.art = url, img.convert("RGB") if img else None
         return self.art
 
 
-# ---------- Esferas ----------
+# ---------- Faces ----------
 
 def face_clock(fonts, t, stats, now, known=None):
-    """Esfera de reloj: marcas de minutos (las ya pasadas de esta hora, en color),
-    la hora grande, el día y la fecha, y CPU y GPU abajo."""
+    """Clock face: minute marks (those already past this hour in color), the
+    time in large type, the day and date, and CPU and GPU below."""
     lt = time.localtime(now)
     key = ("reloj", time.strftime("%H:%M %d", lt), round((stats.cpu or 0) / 3), round((stats.gpu or 0) / 3))
     if key == known:
@@ -501,8 +501,8 @@ def face_clock(fonts, t, stats, now, known=None):
 
 
 def face_system(fonts, t, stats, now, known=None):
-    """Tres indicadores (CPU, RAM, GPU), la temperatura de la CPU en el centro
-    y la leyenda en el hueco de abajo."""
+    """Three gauges (CPU, RAM, GPU), the CPU temperature in the middle and the
+    legend in the gap at the bottom."""
     ram = stats.ram()
     temp = stats.cpu_temp()
     key = ("sistema", round((stats.cpu or 0) / 3), round((ram or 0) / 3), round((stats.gpu or 0) / 3),
@@ -548,7 +548,7 @@ def face_claude(fonts, t, stats, now, known=None):
 
 
 def draw_claudito(d, cx, top, scale, hat_color, eyes=True):
-    """Claudito de bloques: sombrero, cuerpo, ojos y patas."""
+    """Blocky Claudito: hat, body, eyes and legs."""
     s = scale
     body = (cx - 20 * s, top + 8 * s, cx + 20 * s, top + 38 * s)
     if hat_color:
@@ -561,7 +561,7 @@ def draw_claudito(d, cx, top, scale, hat_color, eyes=True):
     if eyes:
         d.rectangle((cx - 11 * s, top + 17 * s, cx - 6 * s, top + 23 * s), fill=eye)
         d.rectangle((cx + 6 * s, top + 17 * s, cx + 11 * s, top + 23 * s), fill=eye)
-    else:   # dormido
+    else:   # asleep
         d.rectangle((cx - 12 * s, top + 21 * s, cx - 5 * s, top + 23 * s), fill=eye)
         d.rectangle((cx + 5 * s, top + 21 * s, cx + 12 * s, top + 23 * s), fill=eye)
     for x in (-15, -6, 3, 12):
@@ -569,7 +569,7 @@ def draw_claudito(d, cx, top, scale, hat_color, eyes=True):
 
 
 def face_claudito(fonts, t, stats, now, known=None):
-    """Claudito con el sombrero de lo que hace Claude Code y un aro de ese color."""
+    """Claudito wearing the hat of what Claude Code is doing, in a ring of its color."""
     view = read_json(CLAUDITO_VIEW) or {}
     mode = view.get("mode") if isinstance(view.get("mode"), str) else "sleep"
     project = clip(view.get("project"), 24)
@@ -665,7 +665,7 @@ def face_music(fonts, t, stats, now, playing, art, known=None):
     return key, finish(img)
 
 
-# ---------- Archivos ----------
+# ---------- Files ----------
 
 def face_path(name):
     return os.path.join(OUT_DIR, name + ".png")
@@ -704,14 +704,14 @@ def face_of(path):
 
 
 def showing_now():
-    """Lo que el servicio tiene en la pantalla ahora (puede venir de una lista), o None si no lo dice."""
+    """What the service has on the screen now (it may come from a playlist), or None if it doesn't say."""
     e = read_json(SHOWING)
     return e.get("archivo") if isinstance(e, dict) and isinstance(e.get("archivo"), str) else None
 
 
 def active_face(settings, showing=None):
-    """La esfera que está en la pantalla. Primero lo que dice el servicio; si no
-    dice nada (versión vieja, parado), lo de encima o lo elegido."""
+    """The face on the screen. First what the service says; if it says nothing
+    (an older version, or stopped), what's on top or what was picked."""
     if showing:
         return face_of(showing)
     return face_of(settings.get("Encima") or "") or face_of(settings.get("ResPath", ""))
@@ -733,7 +733,7 @@ def save_state(state):
 
 
 def cli(*args):
-    """Llama al CLI de minipantalla. True si fue bien."""
+    """Runs the minipantalla CLI. True if it went well."""
     if not os.access(TOOL, os.X_OK):
         return False
     try:
@@ -744,14 +744,14 @@ def cli(*args):
 
 
 def put(path, fit):
-    """Pide al CLI de minipantalla que transmita path."""
+    """Asks the minipantalla CLI to send path."""
     args = ["poner", path]
     if fit in ("cover", "contain", "stretch"):
         args += ["--fit", fit]
     cli(*args)
 
 
-# ---------- Servicio ----------
+# ---------- Service ----------
 
 def run():
     parent = os.getppid()
@@ -766,7 +766,7 @@ def run():
         now = time.time()
         redraw_all = first
         stamp = theme_stamp()
-        if stamp != theme:                     # tema nuevo: todas con sus colores
+        if stamp != theme:                     # new theme: every face in its colors
             theme = stamp
             load_palette()
             keys.clear()
@@ -785,24 +785,24 @@ def run():
                 silent_since = None
                 if active != "musica":
                     active, want_on_top = "musica", True
-                    keys.pop("musica", None)   # que esté al día antes de ponerla
+                    keys.pop("musica", None)   # up to date before it goes up
             else:
                 silent_since = silent_since or now
                 if now - silent_since >= MUSIC_GONE_SECONDS:
                     if on_top:
                         cli("encima", "--quitar")
-                    elif state["previous"] and settings.get("ResPath") == music_face:   # CLI sin `encima`
+                    elif state["previous"] and settings.get("ResPath") == music_face:   # a CLI without `encima`
                         put(state["previous"], settings.get("Fit"))
                         state["previous"] = ""
                         save_state(state)
-        elif on_top:                           # se apagó "lo que suena" con la música encima
+        elif on_top:                           # "what's playing" turned off with the music on top
             cli("encima", "--quitar")
 
         stats.update(active in ("reloj", "sistema"))
         todo = FACES if redraw_all else ([active] if active else [])
         for name in todo:
-            # Cada esfera calcula primero su clave y solo se dibuja si cambió:
-            # dibujarla a tamaño K y reducirla es lo caro de cada vuelta.
+            # Each face works out its key first and is drawn only if it changed:
+            # drawing it at K times the size and scaling down is what costs.
             known = keys.get(name)
             if name == "reloj":
                 key, img = face_clock(fonts, t, stats, now, known)
@@ -818,8 +818,8 @@ def run():
             if img is not None:
                 save(img, face_path(name))
                 keys[name] = key
-        if want_on_top and now - put_at >= 10:     # no insistir cada segundo
-            if not cli("encima", music_face):      # CLI de antes, sin `encima`: como se hacía
+        if want_on_top and now - put_at >= 10:     # don't retry every second
+            if not cli("encima", music_face):      # an older CLI without `encima`: the old way
                 state["previous"] = settings.get("ResPath", "")
                 save_state(state)
                 put(music_face, "cover")
