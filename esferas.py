@@ -9,6 +9,10 @@ Pillow into ~/.cache/corico.minipantalla/esferas/:
     claude     your Claude plan limits (needs Claudito)
     claudito   Claudito wearing the hat of what Claude Code is doing
     musica     the cover of what's playing (MPRIS) and its progress round the edge
+    pomodoro   the pomodoro of the keyboard plugin (corico.keyboard) as a ring that empties
+    mundo      the cities of the bar's Elsewhen widget, on a 24-hour ring
+    raton      the mouse battery and its forecast (corico.mouse); when it gets low it
+               goes on top of whatever is showing for a few seconds, once per charge
 
 At the start it draws them all once, so the panel can pick them like any other
 file. After that it redraws only the one on the screen, and only when something
@@ -59,8 +63,11 @@ def find_tool():
 TOOL = find_tool()
 CLAUDITO_VIEW = os.path.join(RUNTIME, "claudito", "view.json")
 STATUSLINE = os.path.join(RUNTIME, "claudito", "statusline.json")
+POMODORO = os.path.join(HOME, ".local", "state", "corico.keyboard", "pomodoro.json")
+MOUSE_BATTERY = os.path.join(HOME, ".local", "state", "corico.mouse", "battery.json")
+SHELL_JSON = os.path.join(HOME, ".config", "omarchy", "shell.json")
 
-FACES = ("reloj", "sistema", "claude", "claudito", "musica")
+FACES = ("reloj", "sistema", "claude", "claudito", "musica", "pomodoro", "mundo", "raton")
 SIZE = 480
 TICK = 1.0
 LIVE_EVERY = 3.0       # the system face's numbers move all the time: redraw it at most this often
@@ -69,6 +76,10 @@ MUSIC_SAFETY = 60.0    # without it, only in case a signal was missed
 MUSIC_GONE_SECONDS = 6     # this long silent and the music face leaves the screen
 ART_MAX_BYTES = 3 * 1024 * 1024
 ART_TIMEOUT = 5
+LOW_BATTERY = 15           # the mouse face turns red, and goes on top once per charge
+LOW_ON_TOP_SECONDS = 20
+BATTERY_EVERY = 60.0       # the battery history only changes every 5 minutes
+MAX_CITIES = 4
 
 # Colors: the Omarchy theme's (colors.toml), or these without a theme.
 THEME_FILES = (os.path.join(HOME, ".local", "state", "omarchy", "current", "theme", "colors.toml"),
@@ -78,6 +89,7 @@ DARK = {"bg": (20, 20, 26), "text": (244, 241, 230), "blue": (95, 179, 240), "co
 CLAUDE = (217, 119, 87)   # Claudito is this color whatever the theme
 
 BG, RING_BG, TEXT, DIM = DARK["bg"], (44, 43, 51), DARK["text"], (170, 166, 154)
+ACCENT = DARK["blue"]
 BLUE, CORAL, GREEN, AMBER, RED = DARK["blue"], DARK["coral"], DARK["green"], DARK["amber"], DARK["red"]
 
 
@@ -106,7 +118,7 @@ def theme_stamp():
 
 def load_palette(path=None):
     """Takes the theme's colors (or the usual dark ones)."""
-    global BG, RING_BG, TEXT, DIM, BLUE, CORAL, GREEN, AMBER, RED
+    global BG, RING_BG, TEXT, DIM, BLUE, CORAL, GREEN, AMBER, RED, ACCENT
     colors = {}
     path = path or theme_file()
     if path:
@@ -131,6 +143,7 @@ def load_palette(path=None):
     GREEN = pick("green", DARK["green"])
     AMBER = pick("yellow", DARK["amber"])
     RED = pick("red", DARK["red"])
+    ACCENT = pick("accent", BLUE)
 
 
 MODE_COLORS = {
@@ -375,6 +388,86 @@ def claude_limits(now):
         if isinstance(resets, (int, float)) and resets < now:
             p, resets = 0, None
         out[key] = (p if isinstance(p, (int, float)) else None, resets if isinstance(resets, (int, float)) else None)
+    return out
+
+
+def pomodoro_state():
+    """The keyboard plugin's pomodoro: {phase, round, startedAt, endsAt}, or None."""
+    raw = read_json(POMODORO)
+    if not isinstance(raw, dict) or raw.get("phase") not in ("focus", "break"):
+        return None
+    try:
+        out = {"phase": raw["phase"], "round": max(1, min(99, int(raw["round"]))),
+               "startedAt": float(raw["startedAt"]), "endsAt": float(raw["endsAt"])}
+    except (KeyError, TypeError, ValueError):
+        return None
+    return out if out["endsAt"] > out["startedAt"] else None
+
+
+def mouse_forecast(samples):
+    """Hours left and % a day at the pace since the last charge (as corico.mouse
+    works it out), or None while there is too little of it."""
+    if not samples or samples[-1][2]:
+        return None
+    run = []
+    for s in reversed(samples):
+        if s[2] or (run and s[1] < run[-1][1]):
+            break
+        run.append(s)
+    run.reverse()
+    span, drop = run[-1][0] - run[0][0], run[0][1] - run[-1][1]
+    if span < 3 * 3600 or drop < 3:
+        return None
+    per_hour = drop / (span / 3600)
+    return {"hoursLeft": run[-1][1] / per_hour, "perDay": per_hour * 24}
+
+
+def mouse_battery():
+    """{percent, charging, at, lastCharge, forecast} from corico.mouse's history, or None."""
+    raw = read_json(MOUSE_BATTERY)
+    samples = raw.get("samples") if isinstance(raw, dict) else None
+    if not isinstance(samples, list):
+        return None
+    samples = [x for x in samples[-5000:] if isinstance(x, list) and len(x) == 3
+               and isinstance(x[0], (int, float)) and isinstance(x[1], int) and 0 <= x[1] <= 100
+               and isinstance(x[2], bool)]
+    if not samples:
+        return None
+    at, percent, charging = samples[-1]
+    last_charge = max((x[0] for x in samples if x[2]), default=0)
+    return {"percent": percent, "charging": charging, "at": at, "lastCharge": last_charge,
+            "forecast": mouse_forecast(samples)}
+
+
+def local_zone():
+    try:
+        link = os.readlink("/etc/localtime")
+        return link.split("zoneinfo/", 1)[1] if "zoneinfo/" in link else None
+    except OSError:
+        return os.environ.get("TZ")
+
+
+def world_cities():
+    """[{name, zone}] from the Elsewhen widget in shell.json (its first copy on the bar)."""
+    found = []
+
+    def walk(o):
+        if found:
+            return
+        if isinstance(o, dict):
+            if o.get("id") == "omarchy.elsewhen" and isinstance(o.get("cities"), list):
+                found.append(o["cities"])
+                return
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(read_json(SHELL_JSON))
+    out = []
+    for c in (found[0] if found else [])[:MAX_CITIES]:
+        if isinstance(c, dict) and isinstance(c.get("zone"), str) and isinstance(c.get("name"), str):
+            out.append({"name": clip(c["name"], 12), "zone": c["zone"][:64]})
     return out
 
 
@@ -666,6 +759,187 @@ def face_music(fonts, t, stats, now, playing, art, known=None):
     return key, finish(img)
 
 
+def face_pomodoro(fonts, t, stats, now, known=None):
+    """The keyboard's pomodoro: a ring that empties from the top, the time
+    left, the phase, one dot per round and when it ends."""
+    pomo = pomodoro_state()
+    if pomo is None:
+        key = ("pomodoro", None)
+        if key == known:
+            return key, None
+        img, d = canvas()
+        ring(d, 214, 18, 0, GREEN)
+        centered(d, 226, "--:--", fonts.get(92, True), DIM)
+        centered(d, 300, t.get("face.pomo.none", "No pomodoro"), fonts.get(24, True), DIM)
+        centered(d, 336, t.get("face.pomo.hint", "Start one in Omarchy RGB"), fonts.get(18), DIM)
+        return key, finish(img)
+    focus = pomo["phase"] == "focus"
+    left = max(0, int(math.ceil(pomo["endsAt"] - now)))
+    total = pomo["endsAt"] - pomo["startedAt"]
+    key = ("pomodoro", pomo["phase"], pomo["round"], left)
+    if key == known:
+        return key, None
+    color = GREEN if focus else BLUE
+    img, d = canvas()
+    ring(d, 214, 18, left / total if total > 0 else 0, color)
+    centered(d, 226, mmss(left), fonts.get(92, True))
+    centered(d, 298, t.get("face.pomo.focus" if focus else "face.pomo.break",
+                           "FOCUS" if focus else "BREAK"), fonts.get(22, True), color)
+    done = pomo["round"] - 1 if focus else pomo["round"]
+    dots = min(8, max(4, done + 1))
+    r, gap = 7, 26
+    x0 = SIZE / 2 - gap * (dots - 1) / 2
+    for i in range(dots):
+        cx, cy = (x0 + i * gap) * K, 342 * K
+        d.ellipse((cx - r * K, cy - r * K, cx + r * K, cy + r * K), fill=color if i < done else RING_BG)
+        if i == done and focus:   # the round under way: a ring
+            d.ellipse((cx - r * K, cy - r * K, cx + r * K, cy + r * K), outline=color, width=2 * K)
+    centered(d, 388, t.get("face.pomo.ends", "ends %1").replace(
+        "%1", time.strftime("%H:%M", time.localtime(pomo["endsAt"]))), fonts.get(18), DIM)
+    return key, finish(img)
+
+
+def sun_or_moon(d, x, y, day, r=7):
+    """A sun (filled) or a moon (crescent) centered on x, y in 480 px."""
+    x, y, r = x * K, y * K, r * K
+    if day:
+        d.ellipse((x - r, y - r, x + r, y + r), fill=AMBER)
+    else:
+        d.ellipse((x - r, y - r, x + r, y + r), fill=DIM)
+        o = r * 0.55
+        d.ellipse((x - r + o, y - r - o * 0.4, x + r + o, y + r - o * 0.4), fill=BG)
+
+
+def city_now(city, now):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    try:
+        return datetime.fromtimestamp(now, ZoneInfo(city["zone"]))
+    except (KeyError, ValueError, OSError):
+        return None
+
+
+def face_world(fonts, t, stats, now, known=None):
+    """The Elsewhen widget's cities: the first one large, the rest under it,
+    with day or night and the difference with your time, and every city as a
+    dot on a 24-hour ring (noon at the top)."""
+    from datetime import datetime
+    cities = world_cities()
+    here = local_zone()
+    local = datetime.fromtimestamp(now).astimezone()
+    rows = []
+    for c in cities:
+        dt = city_now(c, now)
+        if dt is None:
+            continue
+        diff = (dt.utcoffset() - local.utcoffset()).total_seconds() / 3600
+        rows.append({"name": c["name"], "time": dt.strftime("%H:%M"), "hour": dt.hour + dt.minute / 60,
+                     "day": 7 <= dt.hour < 19, "diff": diff, "wday": dt.weekday(),
+                     "otherDay": dt.date() != local.date(), "here": c["zone"] == here})
+    key = ("mundo", local.strftime("%H:%M"), tuple((r["name"], r["time"]) for r in rows))
+    if key == known:
+        return key, None
+    img, d = canvas()
+    arc(d, 226, 4, 0, 360, RING_BG)
+    arc(d, 226, 4, 180, 180, mix(RING_BG, AMBER, 0.25))     # 6:00 to 18:00, the daylight half
+    c = SIZE * K / 2
+    for r in rows:
+        a = math.radians(-90 + (r["hour"] - 12) * 15)
+        x, y, rad = c + 226 * K * math.cos(a), c + 226 * K * math.sin(a), 7 * K
+        d.ellipse((x - rad, y - rad, x + rad, y + rad), fill=ACCENT if r["here"] else TEXT, outline=BG, width=2 * K)
+    if not rows:
+        centered(d, 220, local.strftime("%H:%M"), fonts.get(92, True))
+        centered(d, 296, t.get("face.world.none", "Add cities to the Elsewhen widget"), fonts.get(18), DIM)
+        return key, finish(img)
+    days = (t.get("face.days") or "Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday").split(",")
+
+    def offset(r):
+        if abs(r["diff"]) < 0.01:
+            return t.get("face.world.same", "your time")
+        h = ("%+.1f" % r["diff"]).replace(".0", "")
+        return t.get("face.world.diff", "%1 h").replace("%1", h.replace("-", "−"))
+
+    def sub(r, y, x, size):
+        label = offset(r)
+        if r["otherDay"] and len(days) == 7:
+            label = days[r["wday"]][:3] + " · " + label
+        f = fonts.get(size)
+        w = d.textlength(label, font=f) / K
+        sun_or_moon(d, x - w / 2 - 6, y, r["day"], 6)
+        text(d, x + 8, y, label, f, DIM)
+
+    top, rest = rows[0], rows[1:]
+    single = not rest
+    ty = 200 if single else 128
+    text(d, SIZE / 2, ty, top["name"].upper(), fonts.get(20, True), ACCENT if top["here"] else DIM)
+    text(d, SIZE / 2, ty + 52, top["time"], fonts.get(76 if single else 64, True))
+    sub(top, ty + 100 if single else ty + 96, SIZE / 2, 18)
+    if rest:
+        d.line((130 * K, 254 * K, 350 * K, 254 * K), fill=RING_BG, width=2 * K)
+        gap = {1: 0, 2: 140, 3: 112}[len(rest)]
+        x0 = SIZE / 2 - gap * (len(rest) - 1) / 2
+        for i, r in enumerate(rest):
+            x = x0 + i * gap
+            text(d, x, 288, r["name"].upper(), fonts.get(16, True), ACCENT if r["here"] else DIM)
+            text(d, x, 326, r["time"], fonts.get(38 if len(rest) < 3 else 32, True))
+            sub(r, 364, x, 15)
+    return key, finish(img)
+
+
+def battery_left(t, forecast):
+    if not forecast:
+        return ""
+    hours, per_day = forecast["hoursLeft"], forecast["perDay"]
+    if hours >= 48:
+        left = t.get("face.mouse.days", "~%1 days").replace("%1", str(round(hours / 24)))
+    else:
+        left = t.get("face.mouse.hours", "~%1 h").replace("%1", str(max(1, round(hours))))
+    return t.get("face.mouse.pace", "%1 · %2 %/day").replace("%1", left).replace("%2", str(round(per_day)))
+
+
+def face_mouse(fonts, t, stats, now, known=None, battery=None):
+    """corico.mouse's battery: a gauge, the forecast and a battery icon. Red
+    from 15 %."""
+    b = battery if battery is not None else mouse_battery()
+    if b is None:
+        key = ("raton", None)
+        if key == known:
+            return key, None
+        img, d = canvas()
+        gauge(d, 200, 22, 0, ACCENT)
+        centered(d, 222, "–", fonts.get(92, True), DIM)
+        centered(d, 300, t.get("face.mouse.none", "No mouse data"), fonts.get(20), DIM)
+        return key, finish(img)
+    low = b["percent"] <= LOW_BATTERY and not b["charging"]
+    hours_ago = int((now - b["at"]) // 3600)
+    line = (t.get("face.mouse.charging", "Charging") if b["charging"]
+            else battery_left(t, b["forecast"]))
+    key = ("raton", b["percent"], b["charging"], line, low, min(hours_ago, 48))
+    if key == known:
+        return key, None
+    color = RED if low else (GREEN if b["charging"] else ACCENT)
+    img, d = canvas()
+    gauge(d, 200, 22, b["percent"] / 100, color)
+    centered(d, 214, "%d%%" % b["percent"], fonts.get(92, True), RED if low else TEXT)
+    if low:
+        centered(d, 278, t.get("face.mouse.low", "Charge the mouse"), fonts.get(22, True), RED)
+    elif line:
+        centered(d, 278, line, fonts.get(20), GREEN if b["charging"] else DIM)
+    # a battery: body, tip and the charge inside
+    x0, y0, w, h = 205, 312, 64, 32
+    d.rectangle((x0 * K, y0 * K, (x0 + w) * K, (y0 + h) * K), outline=DIM, width=3 * K)
+    d.rectangle(((x0 + w) * K, (y0 + 9) * K, (x0 + w + 6) * K, (y0 + h - 9) * K), fill=DIM)
+    inner = (w - 10) * b["percent"] / 100
+    if inner > 0:
+        d.rectangle(((x0 + 5) * K, (y0 + 5) * K, (x0 + 5 + inner) * K, (y0 + h - 5) * K), fill=color)
+    if hours_ago >= 2:
+        centered(d, 384, t.get("face.mouse.ago", "read %1 h ago").replace("%1", str(hours_ago)),
+                 fonts.get(16), DIM)
+    else:
+        centered(d, 384, "DAREU A950", fonts.get(16, True), DIM)
+    return key, finish(img)
+
+
 # ---------- Files ----------
 
 def face_path(name):
@@ -721,8 +995,10 @@ def active_face(settings, showing=None):
 def load_state():
     s = read_json(STATE_FILE)
     s = s if isinstance(s, dict) else {}
+    low = s.get("lowShownAt")
     return {"musicOverlay": s.get("musicOverlay") is True,
-            "previous": s.get("previous") if isinstance(s.get("previous"), str) else ""}
+            "previous": s.get("previous") if isinstance(s.get("previous"), str) else "",
+            "lowShownAt": low if isinstance(low, (int, float)) else 0}
 
 
 def save_state(state):
@@ -763,6 +1039,8 @@ def run():
     playing, music_at, silent_since = None, 0.0, None
     first, put_at, theme = True, 0.0, False
     music_face = face_path("musica")
+    mouse_face = face_path("raton")
+    battery, battery_at, low_until = None, -BATTERY_EVERY, 0.0
     while os.getppid() == parent:
         now = time.time()
         redraw_all = first
@@ -799,6 +1077,27 @@ def run():
         elif on_top:                           # "what's playing" turned off with the music on top
             cli("encima", "--quitar")
 
+        # The mouse battery: once a minute, and on top for a few seconds when it
+        # gets low, once per charge (not over the music, which has its own rule).
+        if now - battery_at >= BATTERY_EVERY:
+            battery, battery_at = mouse_battery(), now
+        low = (battery and not battery["charging"] and battery["percent"] <= LOW_BATTERY
+               and now - battery["at"] < 3600)
+        if low and state["lowShownAt"] <= battery["lastCharge"] \
+                and not settings.get("Encima") and not want_on_top:
+            state["lowShownAt"] = now
+            save_state(state)
+            keys.pop("raton", None)
+            key, img = face_mouse(fonts, t, stats, now, None, battery)
+            save(img, mouse_face)
+            keys["raton"] = key
+            if cli("encima", mouse_face):
+                low_until = now + LOW_ON_TOP_SECONDS
+        if low_until and now >= low_until:
+            low_until = 0.0
+            if settings.get("Encima", "") == mouse_face:
+                cli("encima", "--quitar")
+
         stats.update(active in ("reloj", "sistema"))
         todo = FACES if redraw_all else ([active] if active else [])
         for name in todo:
@@ -815,6 +1114,12 @@ def run():
                 key, img = face_claude(fonts, t, stats, now, known)
             elif name == "claudito":
                 key, img = face_claudito(fonts, t, stats, now, known)
+            elif name == "pomodoro":
+                key, img = face_pomodoro(fonts, t, stats, now, known)
+            elif name == "mundo":
+                key, img = face_world(fonts, t, stats, now, known)
+            elif name == "raton":
+                key, img = face_mouse(fonts, t, stats, now, known, battery)
             else:
                 art = music.artwork(playing["art"]) if playing and playing["art"] else None
                 key, img = face_music(fonts, t, stats, now, playing, art, known)

@@ -114,7 +114,7 @@ class Files(unittest.TestCase):
             old = e.STATE_DIR, e.STATE_FILE
             e.STATE_DIR, e.STATE_FILE = d, os.path.join(d, "esferas.json")
             try:
-                self.assertEqual(e.load_state(), {"musicOverlay": False, "previous": ""})
+                self.assertEqual(e.load_state(), {"musicOverlay": False, "previous": "", "lowShownAt": 0})
                 self.assertEqual(e.main(["set", "musicOverlay", "on"]), 0)
                 self.assertTrue(e.load_state()["musicOverlay"])
                 self.assertEqual(e.main(["set", "musicOverlay", "maybe"]), 2)
@@ -147,3 +147,64 @@ class Files(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NewFaces(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fonts, cls.stats, cls.t = e.Fonts(), e.Stats(), e.catalog()
+
+    def test_pomodoro_face_with_and_without_a_pomodoro(self):
+        now = 1_000_000.0
+        orig = e.pomodoro_state
+        try:
+            e.pomodoro_state = lambda: None
+            key, img = e.face_pomodoro(self.fonts, self.t, self.stats, now)
+            self.assertEqual(key, ("pomodoro", None))
+            e.pomodoro_state = lambda: {"phase": "focus", "round": 2, "startedAt": now - 60, "endsAt": now + 60}
+            key, img = e.face_pomodoro(self.fonts, self.t, self.stats, now)
+            self.assertEqual(key, ("pomodoro", "focus", 2, 60))
+            self.assertEqual(img.size, (e.SIZE, e.SIZE))
+        finally:
+            e.pomodoro_state = orig
+
+    def test_bad_pomodoro_file_is_ignored(self):
+        with tempfile.TemporaryDirectory() as d:
+            orig = e.POMODORO
+            e.POMODORO = os.path.join(d, "p.json")
+            try:
+                for raw in ({"phase": "nap"}, {"phase": "focus", "round": "x"}, [],
+                            {"phase": "focus", "round": 1, "startedAt": 10, "endsAt": 5}):
+                    with open(e.POMODORO, "w") as f:
+                        json.dump(raw, f)
+                    self.assertIsNone(e.pomodoro_state())
+            finally:
+                e.POMODORO = orig
+
+    def test_mouse_face_and_forecast(self):
+        now = 1_000_000.0
+        samples = [[now - 3600 * h, 70 + h, False] for h in range(10, -1, -1)]
+        f = e.mouse_forecast(samples)
+        self.assertAlmostEqual(f["perDay"], 24.0)
+        self.assertIsNone(e.mouse_forecast(samples[:-1] + [[now, 70, True]]))
+        low = {"percent": 9, "charging": False, "at": now, "lastCharge": 0, "forecast": f}
+        key, img = e.face_mouse(self.fonts, self.t, self.stats, now, None, low)
+        self.assertTrue(key[4])
+        self.assertEqual(img.size, (e.SIZE, e.SIZE))
+
+    def test_world_face_with_markup_and_bad_zones(self):
+        with tempfile.TemporaryDirectory() as d:
+            orig = e.SHELL_JSON
+            e.SHELL_JSON = os.path.join(d, "shell.json")
+            try:
+                cities = [{"name": "<b>Tokyo</b>", "zone": "Asia/Tokyo"}, {"name": "Nowhere", "zone": "Bad/Zone"},
+                          {"name": "Lima", "zone": "America/Lima"}]
+                with open(e.SHELL_JSON, "w") as f:
+                    json.dump({"bar": {"layout": {"right": [{"id": "omarchy.elsewhen", "cities": cities}]}}}, f)
+                key, img = e.face_world(self.fonts, self.t, self.stats, 1_000_000.0)
+                self.assertEqual([n for n, _ in key[2]], ["<b>Tokyo</b>", "Lima"])
+                os.unlink(e.SHELL_JSON)
+                key, img = e.face_world(self.fonts, self.t, self.stats, 1_000_000.0)
+                self.assertEqual(key[2], ())
+            finally:
+                e.SHELL_JSON = orig

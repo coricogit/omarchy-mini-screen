@@ -85,7 +85,7 @@ def media_files():
 
 FACES_DIR = os.path.join(HOME, ".cache", "corico.minipantalla", "esferas")
 FACES_STATE = os.path.join(HOME, ".local", "state", "corico.minipantalla", "esferas.json")
-FACE_NAMES = ("reloj", "sistema", "claude", "claudito", "musica")
+FACE_NAMES = ("reloj", "sistema", "claude", "claudito", "musica", "pomodoro", "mundo", "raton")
 
 
 def faces():

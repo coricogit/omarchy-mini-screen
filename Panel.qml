@@ -350,7 +350,7 @@ Panel {
             Grid {
               id: faceGrid
               width: parent.width
-              columns: 5
+              columns: 4
               spacing: Style.spacing.xs
               readonly property real cellWidth: (width - spacing * (columns - 1)) / columns
 
