@@ -161,7 +161,7 @@ Panel {
 
   Process {
     id: stateProc
-    command: ["/usr/bin/python3", root.backend, "state"]
+    command: ["/usr/bin/python3", "-B", root.backend, "state"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.readState(text)
@@ -191,6 +191,7 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: "󰋩"
+    tooltipText: strings.t("title")
     opacity: root.connected ? 1 : 0.5
     onPressed: function(b) { root.toggle() }
   }
@@ -291,7 +292,7 @@ Panel {
             visible: root.busy || root.status !== ""
             width: parent.width
             height: statusCol.implicitHeight + Style.space(20)
-            radius: Style.space(6)
+            radius: Style.cornerRadius
             color: Style.hoverFillFor(root.bar.foreground, Commons.Color.accent)
             border.width: root.statusError ? 1 : 0
             border.color: Commons.Color.accent
@@ -322,7 +323,7 @@ Panel {
                 visible: root.busy
                 width: parent.width
                 height: Style.space(4)
-                radius: height / 2
+                radius: Style.cornerRadius > 0 ? height / 2 : 0
                 color: Qt.darker(root.bar.foreground, 2.5)
 
                 Rectangle {
@@ -359,7 +360,7 @@ Panel {
 
                 MediaTile {
                   required property var modelData
-                  file: ({ path: modelData.path, name: strings.t("face.name." + modelData.name), video: false })
+                  file: ({ path: modelData.path, name: strings.t("face.name." + modelData.name), video: false, mtime: modelData.mtime || 0 })
                   width: faceGrid.cellWidth
                 }
               }
@@ -442,7 +443,7 @@ Panel {
                 foreground: root.bar.foreground
                 fontFamily: root.bar.fontFamily
                 fontSize: Style.font.caption
-                onClicked: Quickshell.execDetached(["xdg-open", root.folder])
+                onClicked: if (root.folder) Quickshell.execDetached(["xdg-open", root.folder])
               }
 
               Button {
@@ -524,7 +525,7 @@ Panel {
                 Button {
                   required property int modelData
                   width: rotationRow.cellWidth
-                  text: (modelData * 90) + "°"
+                  text: Commons.I18n.formatNumber(modelData * 90) + "°"
                   active: root.rotation === modelData
                   enabled: root.connected && root.installed && !root.busy
                   bordered: true
@@ -550,7 +551,7 @@ Panel {
     readonly property bool isBusy: root.busy && root.busyFile === file.path
 
     height: width + tileName.implicitHeight + Style.space(8)
-    radius: Style.space(6)
+    radius: Style.cornerRadius
     color: tileMouse.containsMouse
       ? Style.hoverFillFor(root.bar.foreground, Commons.Color.accent)
       : "transparent"
@@ -567,13 +568,25 @@ Panel {
       clip: true
 
       Image {
+        id: thumbImg
+        readonly property string fileUrl: tile.file.video || !tile.file.path
+          ? ""
+          : "file://" + encodeURI(String(tile.file.path)).replace(/#/g, "%23").replace(/\?/g, "%3F")
+        readonly property var fileMtime: tile.file.mtime || 0
         visible: !tile.file.video
         anchors.fill: parent
-        source: tile.file.video ? "" : "file://" + tile.file.path
+        source: fileUrl
+        cache: false
         sourceSize.width: 192
         sourceSize.height: 192
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
+        onFileMtimeChanged: {
+          if (fileUrl !== "") {
+            source = ""
+            source = fileUrl
+          }
+        }
       }
 
       Text {

@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import sys
 
+sys.dont_write_bytecode = True
+
 VID, PID = "2a55", "9990"
 HOME = os.path.expanduser("~")
 FOLDER = os.environ.get("MINIPANTALLA_DIR") or os.path.join(HOME, "Pictures", "minipantalla")
@@ -75,8 +77,13 @@ def media_files():
     out = []
     for e in entries:
         ext = os.path.splitext(e.name)[1].lower()
-        if ext in EXTS and e.is_file():
-            st = e.stat()
+        if ext in EXTS:
+            try:
+                if not e.is_file():
+                    continue
+                st = e.stat()
+            except OSError:
+                continue
             out.append({"path": e.path, "name": e.name, "video": ext in VIDEO,
                         "size": st.st_size, "mtime": st.st_mtime})
     out.sort(key=lambda f: f["mtime"], reverse=True)
@@ -85,7 +92,7 @@ def media_files():
 
 FACES_DIR = os.path.join(HOME, ".cache", "corico.minipantalla", "esferas")
 FACES_STATE = os.path.join(HOME, ".local", "state", "corico.minipantalla", "esferas.json")
-FACE_NAMES = ("reloj", "sistema", "claude", "claudito", "musica", "pomodoro", "mundo", "raton")
+FACE_NAMES = ("reloj", "sistema", "claude", "claudito", "musica", "pomodoro", "mundo", "raton", "nucleo")
 
 
 def faces():
@@ -98,8 +105,12 @@ def faces():
     out = []
     for name in FACE_NAMES:
         path = os.path.join(FACES_DIR, name + ".png")
-        if os.path.isfile(path):
-            out.append({"name": name, "path": path})
+        try:
+            st = os.stat(path)
+            if os.path.isfile(path):
+                out.append({"name": name, "path": path, "mtime": st.st_mtime_ns})
+        except OSError:
+            continue
     return {"list": out, "musicOverlay": overlay}
 
 
