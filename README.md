@@ -14,7 +14,17 @@ plugged in and whether it is streaming.
 the date and CPU and GPU use, system gauges with the CPU temperature, your Claude plan limits, Claudito with the hat of what
 Claude Code is doing (those two need
 [Claudito](https://github.com/coricogit/omarchy-claudito)) and the cover of
-what's playing. The plugin's service (`esferas.py`) draws them with Pillow
+what's playing. Three more come from your other plugins and the bar:
+
+- **Pomodoro**: the pomodoro of [Omarchy RGB](https://github.com/coricogit/corico.keyboard)
+  as a ring that empties, green while you focus and blue on the break, with a
+  dot per round and when it ends.
+- **World**: the cities of the bar's Elsewhen widget, the first one large, with
+  day or night and how many hours they are from you, and each city as a dot on
+  a 24-hour ring with noon at the top.
+- **Mouse**: the battery of [corico.mouse](https://github.com/coricogit/corico.mouse)
+  and how long it lasts at this pace. At 15 % it turns red and goes on top of
+  whatever is on the screen for 20 seconds, once per charge (never over the music). The plugin's service (`esferas.py`) draws them with Pillow
 and redraws only the one on the screen, when something on it changes. They take
 their colors from the current Omarchy theme and repaint when you change it.
 With a recent minipantalla CLI the cover goes on top with `minipantalla encima`,

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Estado de la mini pantalla para el panel, sin tocar el USB.
+"""The mini screen's state for the panel, without touching USB.
 
-    lcdstate.py state   -> JSON: conectada, carpeta, archivos, actual, rotación, ajuste
+    lcdstate.py state   -> JSON: connected, folder, files, current, rotation, fit
 
-Solo lee sysfs y los ajustes que guarda `minipantalla`; nunca abre el
-dispositivo, así que es seguro llamarlo a menudo y mientras se guarda algo.
+It only reads sysfs and the settings `minipantalla` keeps; it never opens the
+device, so it's safe to call often and while something is being saved.
 """
 import configparser
 import glob
@@ -14,13 +14,15 @@ import shutil
 import subprocess
 import sys
 
+sys.dont_write_bytecode = True
+
 VID, PID = "2a55", "9990"
 HOME = os.path.expanduser("~")
 FOLDER = os.environ.get("MINIPANTALLA_DIR") or os.path.join(HOME, "Pictures", "minipantalla")
 
 
 def find_tool():
-    """El CLI: el de su ./install.sh (~/.local/bin) o el del paquete (/usr/bin)."""
+    """The CLI: the one its ./install.sh puts in ~/.local/bin, or the package's in /usr/bin."""
     local = os.path.join(HOME, ".local", "bin", "minipantalla")
     if os.access(local, os.X_OK):
         return local
@@ -47,7 +49,7 @@ def connected():
 
 
 def streaming():
-    """¿Está en marcha el servicio que transmite a la pantalla?"""
+    """Is the service that sends to the screen running?"""
     try:
         r = subprocess.run(["systemctl", "--user", "-q", "is-active", "minipantalla.service"],
                            stdin=subprocess.DEVNULL, capture_output=True, timeout=3)
@@ -75,8 +77,13 @@ def media_files():
     out = []
     for e in entries:
         ext = os.path.splitext(e.name)[1].lower()
-        if ext in EXTS and e.is_file():
-            st = e.stat()
+        if ext in EXTS:
+            try:
+                if not e.is_file():
+                    continue
+                st = e.stat()
+            except OSError:
+                continue
             out.append({"path": e.path, "name": e.name, "video": ext in VIDEO,
                         "size": st.st_size, "mtime": st.st_mtime})
     out.sort(key=lambda f: f["mtime"], reverse=True)
@@ -85,11 +92,11 @@ def media_files():
 
 FACES_DIR = os.path.join(HOME, ".cache", "corico.minipantalla", "esferas")
 FACES_STATE = os.path.join(HOME, ".local", "state", "corico.minipantalla", "esferas.json")
-FACE_NAMES = ("reloj", "sistema", "claude", "claudito", "musica")
+FACE_NAMES = ("reloj", "sistema", "claude", "claudito", "musica", "pomodoro", "mundo", "raton")
 
 
 def faces():
-    """Las esferas en vivo que ya dibujó esferas.py, y si la música va encima."""
+    """The live faces esferas.py has drawn, and whether music goes on top."""
     try:
         with open(FACES_STATE, encoding="utf-8") as f:
             overlay = json.load(f).get("musicOverlay") is True
@@ -98,8 +105,12 @@ def faces():
     out = []
     for name in FACE_NAMES:
         path = os.path.join(FACES_DIR, name + ".png")
-        if os.path.isfile(path):
-            out.append({"name": name, "path": path})
+        try:
+            st = os.stat(path)
+            if os.path.isfile(path):
+                out.append({"name": name, "path": path, "mtime": st.st_mtime_ns})
+        except OSError:
+            continue
     return {"list": out, "musicOverlay": overlay}
 
 

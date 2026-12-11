@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "corico.minipantalla",
   "name": "Mini Screen",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "author": "corico",
   "license": "GPL-3.0",
   "description": "Pick the GIF, image or video shown on the 2.1\" round AX206 USB mini screen (2a55:9990) and rotate it. Needs the minipantalla CLI.",

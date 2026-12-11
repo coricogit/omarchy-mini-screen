@@ -1,15 +1,16 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Io
 import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
 
-// Mini pantalla USB AX206 2.1" (2a55:9990). El panel solo lista la carpeta y
-// lanza `minipantalla poner/rotar` (instantáneo: solo cambia el ajuste y el
-// servicio minipantalla.service lo transmite en vivo); el estado lo lee
-// lcdstate.py sin abrir el USB.
+// AX206 2.1" USB mini screen (2a55:9990). The panel only lists the folder and
+// runs `minipantalla poner/rotar` (instant: it only changes the setting, and
+// minipantalla.service sends it live); lcdstate.py reads the state without
+// opening the USB device.
 Panel {
   id: root
   moduleName: "corico.minipantalla"
@@ -18,7 +19,7 @@ Panel {
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   readonly property string backend: String(Qt.resolvedUrl("lcdstate.py")).replace(/^file:\/\//, "")
-  // El CLI; lcdstate.py dice dónde está (~/.local/bin o /usr/bin si vino en paquete).
+  // The CLI; lcdstate.py says where it is (~/.local/bin, or /usr/bin from the package).
   property string tool: Quickshell.env("HOME") + "/.local/bin/minipantalla"
 
   property bool connected: false
@@ -28,11 +29,11 @@ Panel {
   property int rotation: 0
   property bool streaming: false
   property bool installed: true
-  // Esferas en vivo que dibuja esferas.py: [{ name, path }], y si la música va encima.
+  // Live faces drawn by esferas.py: [{ name, path }], and whether music goes on top.
   property var faces: []
   property bool musicOverlay: false
 
-  // Una sola operación USB a la vez: guardar y rotar comparten `busy`.
+  // One USB operation at a time: saving and rotating share `busy`.
   property bool busy: false
   property string busyKind: ""
   property string busyFile: ""
@@ -41,11 +42,67 @@ Panel {
   property bool statusError: false
 
   readonly property var rotations: [0, 1, 2, 3]
-  // cover = recorta para llenar el círculo, contain = encaja entero con bordes,
-  // stretch = estira a 480×480.
+  // cover = crops to fill the circle, contain = fits it whole with borders,
+  // stretch = stretches to 480×480.
   property string fit: "cover"
   readonly property var fits: ["cover", "contain", "stretch"]
   readonly property var fitIcons: ({ cover: "󰩨", contain: "󰊓", stretch: "󰁌" })
+
+  // Keyboard cursor across faces -> media -> fit -> rotation (j/k/h/l/Enter)
+  property string focusSection: "faces"
+  property int selectedIndex: 0
+  property bool cursorActive: false
+  readonly property var visibleSections: {
+    var s = []
+    if (faces.length > 0) s.push("faces")
+    if (files.length > 0) s.push("media")
+    s.push("fit", "rotation")
+    return s
+  }
+  function sectionCount(sec) {
+    if (sec === "faces") return faces.length
+    if (sec === "media") return files.length
+    if (sec === "fit") return fits.length
+    if (sec === "rotation") return rotations.length
+    return 0
+  }
+  function clampCursor() {
+    var secs = visibleSections
+    if (secs.indexOf(focusSection) < 0) focusSection = secs[0]
+    var c = sectionCount(focusSection)
+    selectedIndex = c > 0 ? Math.max(0, Math.min(c - 1, selectedIndex)) : 0
+  }
+  function moveCursor(dx, dy) {
+    var secs = visibleSections
+    if (!secs.length) return
+    if (!cursorActive) { cursorActive = true; clampCursor(); return }
+    if (dy !== 0) {
+      var si = Math.max(0, secs.indexOf(focusSection))
+      focusSection = secs[Math.max(0, Math.min(secs.length - 1, si + dy))]
+      clampCursor()
+    } else if (dx !== 0) {
+      var c = sectionCount(focusSection)
+      if (c > 0) selectedIndex = (selectedIndex + dx + c) % c
+    }
+  }
+  function activateCursor() {
+    if (!cursorActive) return
+    if (focusSection === "faces" && faces[selectedIndex]) put(faces[selectedIndex].path)
+    else if (focusSection === "media" && files[selectedIndex]) put(files[selectedIndex].path)
+    else if (focusSection === "fit" && fits[selectedIndex]) setFit(fits[selectedIndex])
+    else if (focusSection === "rotation" && rotations[selectedIndex] !== undefined) rotate(rotations[selectedIndex])
+  }
+  readonly property string currentUrl: {
+    if (!current) return ""
+    var low = String(current).toLowerCase()
+    if (low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".webm") || low.endsWith(".mov")) return ""
+    return "file://" + encodeURI(String(current)).replace(/#/g, "%23").replace(/\?/g, "%3F")
+  }
+  readonly property var currentMtime: {
+    for (var i = 0; i < faces.length; i++) if (faces[i].path === current) return faces[i].mtime || 0
+    for (var j = 0; j < files.length; j++) if (files[j].path === current) return files[j].mtime || 0
+    return 0
+  }
 
   function refresh() {
     if (!stateProc.running) stateProc.running = true
@@ -74,7 +131,7 @@ Panel {
     return String(path || "").split("/").pop()
   }
 
-  // La última línea útil de stderr: el CLI escribe "error: ...".
+  // The last useful line of stderr: the CLI writes "error: ...".
   function errorLine(text) {
     var lines = String(text || "").split("\n").filter(function(l) { return l.trim() !== "" })
     var last = lines.length ? lines[lines.length - 1].trim() : ""
@@ -88,12 +145,12 @@ Panel {
     root.busyFile = path
     root.progress = 0
     root.status = ""
-    // Conserva el ajuste elegido al cambiar de archivo.
+    // Keeps the chosen fit when the file changes.
     usbProc.command = [root.tool, "poner", path, "--fit", root.fit]
     usbProc.running = true
   }
 
-  // Vuelve a poner el archivo actual con otro ajuste (el servicio lo cambia en vivo).
+  // Puts the current file up again with another fit (the service changes it live).
   function setFit(f) {
     if (root.busy || !root.connected || !root.installed || f === root.fit) return
     if (root.fits.indexOf(f) < 0) return
@@ -161,7 +218,7 @@ Panel {
 
   Process {
     id: stateProc
-    command: ["/usr/bin/python3", root.backend, "state"]
+    command: ["/usr/bin/python3", "-B", root.backend, "state"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.readState(text)
@@ -170,7 +227,7 @@ Panel {
 
   Process {
     id: usbProc
-    // El CLI informa el progreso con "\r  saving...  42%".
+    // The CLI reports progress as "\r  saving...  42%".
     stdout: SplitParser {
       splitMarker: "\r"
       onRead: function(data) {
@@ -180,7 +237,7 @@ Panel {
     }
     stderr: StdioCollector { id: usbErr; waitForEnd: true }
     onExited: function(exitCode, exitStatus) {
-      // Deja que stderr termine de llegar antes de leerlo.
+      // Lets stderr finish arriving before reading it.
       var code = exitCode
       Qt.callLater(function() { root.finish(code) })
     }
@@ -191,6 +248,7 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: "󰋩"
+    tooltipText: strings.t("title")
     opacity: root.connected ? 1 : 0.5
     onPressed: function(b) { root.toggle() }
   }
@@ -209,6 +267,8 @@ Panel {
       id: keyCatcher
       implicitHeight: panelColumn.implicitHeight
       anchors.fill: parent
+      onMoveRequested: function(dx, dy) { root.moveCursor(dx, dy) }
+      onActivateRequested: root.activateCursor()
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
 
@@ -224,29 +284,81 @@ Panel {
           width: scrollArea.availableWidth
           spacing: Style.space(14)
 
-          // ---------- Cabecera ----------
+          // ---------- Round 2.1" Hardware Bezel Simulator Hero ----------
           Item {
             width: parent.width
-            implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight)
+            implicitHeight: Math.max(bezelPreview.height, heroLabels.implicitHeight)
 
-            Text {
-              id: heroIcon
-              textFormat: Text.PlainText
-              text: "󰋩"
-              color: root.bar.foreground
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.display
+            // Realistic circular 2.1" AX206 bezel with live animated rotation & fit preview
+            Rectangle {
+              id: bezelPreview
+              width: Style.space(78)
+              height: width
+              radius: width / 2
               anchors.left: parent.left
               anchors.verticalCenter: parent.verticalCenter
+              color: Qt.darker(Commons.Color.popups.background, 1.35)
+              border.width: 2
+              border.color: root.connected ? Commons.Color.accent : Qt.darker(root.bar.foreground, 1.8)
+
+              Item {
+                id: bezelInner
+                anchors.fill: parent
+                anchors.margins: Style.space(4)
+                rotation: root.rotation * 90
+                Behavior on rotation { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+
+                Image {
+                  id: heroScreenImg
+                  visible: false
+                  anchors.fill: parent
+                  readonly property var liveMtime: root.currentMtime
+                  source: root.currentUrl
+                  cache: false
+                  sourceSize.width: 240
+                  sourceSize.height: 240
+                  fillMode: root.fit === "contain" ? Image.PreserveAspectFit : (root.fit === "stretch" ? Image.Stretch : Image.PreserveAspectCrop)
+                  asynchronous: true
+                  onLiveMtimeChanged: {
+                    if (root.currentUrl !== "") {
+                      source = ""
+                      source = root.currentUrl
+                    }
+                  }
+                }
+                Rectangle {
+                  id: heroMask
+                  visible: false
+                  anchors.fill: parent
+                  radius: width / 2
+                  layer.enabled: true
+                }
+                MultiEffect {
+                  visible: root.currentUrl !== "" && heroScreenImg.status === Image.Ready
+                  anchors.fill: parent
+                  source: heroScreenImg
+                  maskEnabled: true
+                  maskSource: heroMask
+                }
+                Text {
+                  visible: root.currentUrl === "" || heroScreenImg.status !== Image.Ready
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: "󰋩"
+                  color: root.bar.foreground
+                  font.family: root.bar.fontFamily
+                  font.pixelSize: Style.font.display
+                }
+              }
             }
 
             Column {
               id: heroLabels
-              anchors.left: heroIcon.right
+              anchors.left: bezelPreview.right
               anchors.leftMargin: Style.space(14)
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
-              spacing: Style.space(2)
+              spacing: Style.space(3)
 
               Text {
                 text: strings.t("title")
@@ -271,10 +383,21 @@ Panel {
                 elide: Text.ElideRight
                 width: parent.width
               }
+
+              Text {
+                visible: root.current !== ""
+                textFormat: Text.PlainText
+                text: root.baseName(root.current) + " · " + Commons.I18n.formatNumber(root.rotation * 90) + "° · " + strings.t("fit." + root.fit)
+                color: Qt.darker(root.bar.foreground, 1.4)
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.caption
+                elide: Text.ElideRight
+                width: parent.width
+              }
             }
           }
 
-          // ---------- Falta el CLI ----------
+          // ---------- CLI missing ----------
           Text {
             visible: !root.installed
             textFormat: Text.PlainText
@@ -286,12 +409,12 @@ Panel {
             width: parent.width
           }
 
-          // ---------- Progreso / resultado ----------
+          // ---------- Progress / result ----------
           Rectangle {
             visible: root.busy || root.status !== ""
             width: parent.width
             height: statusCol.implicitHeight + Style.space(20)
-            radius: Style.space(6)
+            radius: Style.cornerRadius
             color: Style.hoverFillFor(root.bar.foreground, Commons.Color.accent)
             border.width: root.statusError ? 1 : 0
             border.color: Commons.Color.accent
@@ -322,7 +445,7 @@ Panel {
                 visible: root.busy
                 width: parent.width
                 height: Style.space(4)
-                radius: height / 2
+                radius: Style.cornerRadius > 0 ? height / 2 : 0
                 color: Qt.darker(root.bar.foreground, 2.5)
 
                 Rectangle {
@@ -335,7 +458,7 @@ Panel {
             }
           }
 
-          // ---------- Esferas en vivo ----------
+          // ---------- Live faces ----------
           Column {
             visible: root.faces.length > 0
             width: parent.width
@@ -350,7 +473,7 @@ Panel {
             Grid {
               id: faceGrid
               width: parent.width
-              columns: 5
+              columns: 4
               spacing: Style.spacing.xs
               readonly property real cellWidth: (width - spacing * (columns - 1)) / columns
 
@@ -359,8 +482,10 @@ Panel {
 
                 MediaTile {
                   required property var modelData
-                  file: ({ path: modelData.path, name: strings.t("face.name." + modelData.name), video: false })
+                  required property int index
+                  file: ({ path: modelData.path, name: strings.t("face.name." + modelData.name), video: false, mtime: modelData.mtime || 0 })
                   width: faceGrid.cellWidth
+                  hasCursor: root.cursorActive && root.focusSection === "faces" && root.selectedIndex === index
                 }
               }
             }
@@ -391,7 +516,7 @@ Panel {
             foreground: root.bar.foreground
           }
 
-          // ---------- Archivos ----------
+          // ---------- Files ----------
           Column {
             width: parent.width
             spacing: Style.space(10)
@@ -426,8 +551,10 @@ Panel {
 
                 MediaTile {
                   required property var modelData
+                  required property int index
                   file: modelData
                   width: mediaGrid.cellWidth
+                  hasCursor: root.cursorActive && root.focusSection === "media" && root.selectedIndex === index
                 }
               }
             }
@@ -442,7 +569,7 @@ Panel {
                 foreground: root.bar.foreground
                 fontFamily: root.bar.fontFamily
                 fontSize: Style.font.caption
-                onClicked: Quickshell.execDetached(["xdg-open", root.folder])
+                onClicked: if (root.folder) Quickshell.execDetached(["xdg-open", root.folder])
               }
 
               Button {
@@ -459,7 +586,7 @@ Panel {
 
           PanelSeparator { foreground: root.bar.foreground }
 
-          // ---------- Ajuste ----------
+          // ---------- Fit ----------
           Column {
             width: parent.width
             spacing: Style.space(10)
@@ -482,10 +609,12 @@ Panel {
 
                 Button {
                   required property string modelData
+                  required property int index
                   width: fitRow.cellWidth
                   text: strings.t("fit." + modelData)
                   iconText: root.fitIcons[modelData] || ""
                   active: root.fit === modelData
+                  hasCursor: root.cursorActive && root.focusSection === "fit" && root.selectedIndex === index
                   enabled: root.connected && root.installed && !root.busy && root.current !== ""
                   bordered: true
                   foreground: root.bar.foreground
@@ -500,7 +629,7 @@ Panel {
 
           PanelSeparator { foreground: root.bar.foreground }
 
-          // ---------- Rotación ----------
+          // ---------- Rotation ----------
           Column {
             width: parent.width
             spacing: Style.space(10)
@@ -523,9 +652,11 @@ Panel {
 
                 Button {
                   required property int modelData
+                  required property int index
                   width: rotationRow.cellWidth
-                  text: (modelData * 90) + "°"
+                  text: Commons.I18n.formatNumber(modelData * 90) + "°"
                   active: root.rotation === modelData
+                  hasCursor: root.cursorActive && root.focusSection === "rotation" && root.selectedIndex === index
                   enabled: root.connected && root.installed && !root.busy
                   bordered: true
                   foreground: root.bar.foreground
@@ -542,38 +673,71 @@ Panel {
     }
   }
 
-  // Miniatura de un archivo: clic para ponerlo en la pantalla.
+  // A file's circular thumbnail matching the round 2.1" hardware display.
   component MediaTile: Rectangle {
     id: tile
     property var file: ({})
+    property bool hasCursor: false
     readonly property bool isCurrent: file.path === root.current
     readonly property bool isBusy: root.busy && root.busyFile === file.path
 
     height: width + tileName.implicitHeight + Style.space(8)
-    radius: Style.space(6)
-    color: tileMouse.containsMouse
+    radius: Style.cornerRadius
+    color: tileMouse.containsMouse || hasCursor
       ? Style.hoverFillFor(root.bar.foreground, Commons.Color.accent)
       : "transparent"
-    border.width: isCurrent ? 2 : 1
-    border.color: isCurrent ? Commons.Color.accent : Qt.darker(root.bar.foreground, 1.8)
+    border.width: isCurrent || hasCursor ? 2 : 1
+    border.color: isCurrent || hasCursor ? Commons.Color.accent : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.16)
     opacity: root.busy && !isBusy ? 0.5 : 1
 
     Item {
       id: thumbBox
-      x: Style.space(4)
-      y: Style.space(4)
-      width: tile.width - Style.space(8)
+      x: Style.space(6)
+      y: Style.space(5)
+      width: tile.width - Style.space(12)
       height: width
-      clip: true
 
       Image {
-        visible: !tile.file.video
+        id: thumbImg
+        readonly property string fileUrl: tile.file.video || !tile.file.path
+          ? ""
+          : "file://" + encodeURI(String(tile.file.path)).replace(/#/g, "%23").replace(/\?/g, "%3F")
+        readonly property var fileMtime: tile.file.mtime || 0
+        visible: false
         anchors.fill: parent
-        source: tile.file.video ? "" : "file://" + tile.file.path
+        source: fileUrl
+        cache: false
         sourceSize.width: 192
         sourceSize.height: 192
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
+        onFileMtimeChanged: {
+          if (fileUrl !== "") {
+            source = ""
+            source = fileUrl
+          }
+        }
+      }
+      Rectangle {
+        id: thumbMask
+        visible: false
+        anchors.fill: parent
+        radius: width / 2
+        layer.enabled: true
+      }
+      MultiEffect {
+        visible: !tile.file.video && thumbImg.status === Image.Ready
+        anchors.fill: parent
+        source: thumbImg
+        maskEnabled: true
+        maskSource: thumbMask
+      }
+      Rectangle {
+        anchors.fill: parent
+        radius: width / 2
+        color: tile.file.video ? Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.08) : "transparent"
+        border.width: tile.isCurrent ? 2 : 1
+        border.color: tile.isCurrent ? Commons.Color.accent : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.24)
       }
 
       Text {
@@ -588,11 +752,11 @@ Panel {
 
       Text {
         visible: tile.isCurrent
-        anchors.left: parent.left
+        anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.margins: Style.space(3)
+        anchors.bottomMargin: Style.space(4)
         textFormat: Text.PlainText
-        text: strings.t("current")
+        text: "●"
         color: Commons.Color.accent
         style: Text.Outline
         styleColor: "black"
