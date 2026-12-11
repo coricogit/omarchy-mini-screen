@@ -211,7 +211,7 @@ class Fonts:
         return self.cache[key]
 
 
-K = 3                  # drawn at 3× and scaled down at the end: smooth edges
+K = 2                  # drawn at 2× and scaled down at the end: smooth edges without heavy CPU
 GAUGE = (135, 270)     # gauges start at the bottom left and leave the bottom free
 
 
@@ -718,11 +718,12 @@ def face_claudito(fonts, t, stats, now, known=None):
     img, d = canvas()
     arc(d, 226, 8, 0, 360, mix(hat, BG, 0.25) if hat else RING_BG)
     if not asleep:
-        c = SIZE * K / 2
-        glow = Image.new("L", img.size, 0)
-        ImageDraw.Draw(glow).ellipse((c - 150 * K, c - 170 * K, c + 150 * K, c + 130 * K), fill=40)
-        img.paste(Image.new("RGB", img.size, hat or CLAUDE), (0, 0),
-                  glow.filter(ImageFilter.GaussianBlur(60 * K)))
+        half = SIZE // 2
+        ch = half / 2
+        glow = Image.new("L", (half, half), 0)
+        ImageDraw.Draw(glow).ellipse((ch - 75, ch - 85, ch + 75, ch + 65), fill=40)
+        mask = glow.filter(ImageFilter.GaussianBlur(30)).resize(img.size, Image.BICUBIC)
+        img.paste(Image.new("RGB", img.size, hat or CLAUDE), (0, 0), mask)
         d = ImageDraw.Draw(img, "RGBA")
     draw_claudito(d, SIZE * K // 2, 112 * K, 4 * K, hat, eyes=not asleep and not blink)
     if mode == "waiting":
@@ -1158,7 +1159,7 @@ def run():
         stats.update(active in ("reloj", "sistema"))
         todo = FACES if redraw_all else ([active] if active in FACES else [])
         for name in todo:
-            if name == "sistema" and not redraw_all and now - drawn_at.get(name, 0) < LIVE_EVERY:
+            if name in ("reloj", "sistema") and not redraw_all and now - drawn_at.get(name, 0) < LIVE_EVERY:
                 continue
             # Each face works out its key first and is drawn only if it changed:
             # drawing it at K times the size and scaling down is what costs.

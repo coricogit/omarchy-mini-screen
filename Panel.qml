@@ -314,7 +314,7 @@ Panel {
                   anchors.fill: parent
                   readonly property var liveMtime: root.currentMtime
                   source: root.currentUrl
-                  cache: true
+                  cache: false
                   sourceSize.width: 240
                   sourceSize.height: 240
                   fillMode: root.fit === "contain" ? Image.PreserveAspectFit : (root.fit === "stretch" ? Image.Stretch : Image.PreserveAspectCrop)
@@ -706,7 +706,7 @@ Panel {
         visible: false
         anchors.fill: parent
         source: fileUrl
-        cache: true
+        cache: false
         sourceSize.width: 192
         sourceSize.height: 192
         fillMode: Image.PreserveAspectCrop
