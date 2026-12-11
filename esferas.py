@@ -13,10 +13,6 @@ Pillow into ~/.cache/corico.minipantalla/esferas/:
     mundo      the cities of the bar's Elsewhen widget, on a 24-hour ring
     raton      the mouse battery and its forecast (corico.mouse); when it gets low it
                goes on top of whatever is showing for a few seconds, once per charge
-    nucleo     Núcleo's reactor (corico.nucleo, when installed): CPU, GPU, RAM and
-               disk as four rings, the CPU in the middle; while one of Núcleo's
-               warnings lasts it turns over (the theme's text as background) with
-               the hot value large, and goes on top if Núcleo asks for it
 
 At the start it draws them all once, so the panel can pick them like any other
 file. After that it redraws only the one on the screen, and only when something
@@ -54,11 +50,6 @@ STATE_FILE = os.path.join(STATE_DIR, "esferas.json")
 LCD_SETTINGS = os.path.join(HOME, ".config", "AppotechLCD", "settings.ini")
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 SHOWING = os.path.join(RUNTIME, "minipantalla", "estado.json")   # written by the minipantalla service
-NUCLEO_READING = os.path.join(RUNTIME, "corico.nucleo", "reading.json")   # Núcleo's latest, every 2 s
-NUCLEO_ALERT = os.path.join(RUNTIME, "corico.nucleo", "alert.json")       # its warnings, when they change
-NUCLEO_SUMMARY = os.path.join(RUNTIME, "corico.nucleo", "summary.json")   # the day's summary, once a day
-SUMMARY_SECONDS = 600                                                     # shown on Núcleo's face this long
-NUCLEO_MANIFEST = os.path.join(HOME, ".config", "omarchy", "plugins", "corico.nucleo", "manifest.json")
 
 
 def find_tool():
@@ -76,7 +67,7 @@ POMODORO = os.path.join(HOME, ".local", "state", "corico.keyboard", "pomodoro.js
 MOUSE_BATTERY = os.path.join(HOME, ".local", "state", "corico.mouse", "battery.json")
 SHELL_JSON = os.path.join(HOME, ".config", "omarchy", "shell.json")
 
-FACES = ("reloj", "sistema", "claude", "claudito", "musica", "pomodoro", "mundo", "raton", "nucleo")
+FACES = ("reloj", "sistema", "claude", "claudito", "musica", "pomodoro", "mundo", "raton")
 SIZE = 480
 TICK = 1.0
 LIVE_EVERY = 3.0       # the system face's numbers move all the time: redraw it at most this often
@@ -991,130 +982,6 @@ def face_mouse(fonts, t, stats, now, known=None, battery=None):
     return key, finish(img)
 
 
-def nucleo_reading(now):
-    """Núcleo's latest reading, or None when it is not running (nothing for 30 s)."""
-    r = read_json(NUCLEO_READING)
-    if not isinstance(r, dict) or not isinstance(r.get("cpu"), (int, float)) or now - (r.get("t") or 0) > 30:
-        return None
-    return r
-
-
-def nucleo_hot(r):
-    """The warning to show large: (label key, value text) or None."""
-    over = [o for o in (r.get("over") or []) if isinstance(o, dict) and isinstance(o.get("value"), (int, float))]
-    order = {"gpuTemp": 0, "cpuTemp": 1, "ram": 2}
-    over.sort(key=lambda o: order.get(o.get("key"), 9))
-    if not over:
-        return None
-    o = over[0]
-    return o.get("key"), ("%d%%" if o.get("key") == "ram" else "%d°") % round(o["value"])
-
-
-def face_nucleo(fonts, t, stats, now, known=None):
-    """Núcleo's reactor: CPU outside (thickest), then GPU, RAM and disk."""
-    r = nucleo_reading(now)
-    if r is None:
-        key = ("nucleo", None)
-        if key == known:
-            return key, None
-        img, d = canvas()
-        for radius in (212, 184, 162, 142):
-            arc(d, radius, 4, -90, 360, RING_BG)
-        centered(d, 220, "Núcleo", fonts.get(34, True), DIM)
-        centered(d, 262, t.get("face.nucleo.off", "not running"), fonts.get(20), DIM)
-        return key, finish(img)
-
-    def num(v):
-        return max(0.0, min(100.0, float(v))) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
-    gpu = r.get("gpu") if isinstance(r.get("gpu"), dict) else {}
-    values = [num(r.get("cpu")), num(gpu.get("util")), num((r.get("ram") or {}).get("pct")),
-              num((r.get("disk") or {}).get("pct"))]
-    hot = nucleo_hot(r)
-    if not hot:
-        s = nucleo_summary(now)
-        if s:
-            return face_summary(fonts, t, s, known)
-    cpu_temp, gpu_temp = r.get("cpuTemp"), gpu.get("temp")
-    key = ("nucleo", round(values[0] / 2), round(values[1] / 3), round(values[2] / 3), round(values[3]),
-           round(cpu_temp) if isinstance(cpu_temp, (int, float)) else None,
-           round(gpu_temp) if isinstance(gpu_temp, (int, float)) else None, hot)
-    if key == known:
-        return key, None
-    ink, paper = (BG, TEXT) if hot else (TEXT, BG)
-    track = mix(paper, ink, 0.16)
-    img, d = canvas(paper)
-    for (radius, width), value in zip(((212, 22), (184, 12), (162, 12), (142, 12)), values):
-        arc(d, radius, width, -90, 360, track)
-        if value > 0:
-            arc(d, radius, width, -90, max(1.0, 3.6 * value), ink)
-    dim = mix(ink, paper, 0.42)
-    if hot:
-        label = {"cpuTemp": "face.nucleo.cpuHot", "gpuTemp": "face.nucleo.gpuHot", "ram": "face.nucleo.ramHot"}
-        centered(d, 180, t.get(label.get(hot[0], ""), "!").upper(), fonts.get(20, True), ink)
-        centered(d, 238, hot[1], fonts.get(96, True), ink)
-    else:
-        centered(d, 180, "CPU", fonts.get(22, True), dim)
-        centered(d, 238, "%d%%" % round(values[0]), fonts.get(96, True), ink)
-    temps = []
-    if isinstance(cpu_temp, (int, float)):
-        temps.append("CPU %d°" % round(cpu_temp))
-    if isinstance(gpu_temp, (int, float)):
-        temps.append("GPU %d°" % round(gpu_temp))
-    if temps:
-        centered(d, 300, " · ".join(temps), fonts.get(22), dim)
-    return key, finish(img)
-
-
-def nucleo_summary(now):
-    """Núcleo's summary of the day, for ten minutes after it comes."""
-    s = read_json(NUCLEO_SUMMARY)
-    if not isinstance(s, dict) or s.get("kind") != "summary":
-        return None
-    try:
-        age = now - os.path.getmtime(NUCLEO_SUMMARY)
-    except OSError:
-        return None
-    return s if 0 <= age <= SUMMARY_SECONDS else None
-
-
-def face_summary(fonts, t, s, known=None):
-    """The day: time played (the ring fills over eight hours), the peak and the culprits."""
-    def whole(v):
-        return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else 0
-    game, live, culprits = whole(s.get("game")), whole(s.get("live")), whole(s.get("culprits"))
-    peak = s.get("peak") if isinstance(s.get("peak"), (int, float)) else None
-    key = ("summary", s.get("day"), game // 60, live // 60, culprits, peak)
-    if key == known:
-        return key, None
-    img, d = canvas()
-    arc(d, 212, 22, -90, 360, RING_BG)
-    shown = game or live
-    if shown:
-        arc(d, 212, 22, -90, max(1.0, 360 * min(1.0, shown / (8 * 3600))), TEXT)
-    centered(d, 150, t.get("face.summary.title", "today").upper(), fonts.get(22, True), DIM)
-    centered(d, 222, "%dh%02d" % (shown // 3600, shown // 60 % 60), fonts.get(84, True), TEXT)
-    centered(d, 278, t.get("face.summary.game" if game else "face.summary.live" if live else "face.summary.none",
-                           "played"), fonts.get(22), DIM)
-    lines = []
-    if peak is not None:
-        lines.append(t.get("face.summary.peak", "peak %d°").replace("%d", str(round(peak))))
-    lines.append(t.get("face.summary.culprits", "culprits: %d").replace("%d", str(culprits)))
-    centered(d, 328, " · ".join(lines), fonts.get(20), DIM)
-    return key, finish(img)
-
-
-def nucleo_installed():
-    return os.path.isfile(NUCLEO_MANIFEST)
-
-
-def nucleo_wants_top():
-    """The warnings Núcleo wants on the mini screen now (its own switch decides)."""
-    data = read_json(NUCLEO_ALERT)
-    if not isinstance(data, dict) or (data.get("show") or {}).get("mini") is not True:
-        return set()
-    return {o["key"] for o in data.get("over") or [] if isinstance(o, dict) and isinstance(o.get("key"), str)}
-
-
 # ---------- Files ----------
 
 def face_path(name):
@@ -1223,8 +1090,6 @@ def run():
     first, put_at, theme = True, 0.0, False
     music_face = face_path("musica")
     mouse_face = face_path("raton")
-    nucleo_face = face_path("nucleo")
-    nucleo_top = set()     # the Núcleo warnings it went on top for
     battery, battery_at, low_until = None, -BATTERY_EVERY, 0.0
     try:
       while os.getppid() == parent:
@@ -1251,24 +1116,7 @@ def run():
             if first or music.due(now, music_at, active == "musica"):
                 playing, music_at = music.now_playing(), now
         want_on_top = False
-        # A Núcleo warning goes above everything, music included, while it lasts.
-        hot = nucleo_wants_top() if nucleo_installed() else set()
-        if hot and (hot - nucleo_top or settings.get("Encima", "") != nucleo_face):
-            if hot - nucleo_top:        # a new one: up, drawn in its warning colors first
-                keys.pop("nucleo", None)
-                key, img = face_nucleo(fonts, t, stats, now, None)
-                save(img, nucleo_face)
-                keys["nucleo"] = key
-                if cli("encima", nucleo_face):
-                    active = "nucleo"
-            nucleo_top = hot
-        elif not hot and nucleo_top:
-            nucleo_top = set()
-            if settings.get("Encima", "") == nucleo_face:
-                cli("encima", "--quitar")
-        if nucleo_top:
-            pass                        # the music waits for the warning to end
-        elif state["musicOverlay"]:
+        if state["musicOverlay"]:
             if playing:
                 silent_since = None
                 if active != "musica":
@@ -1308,10 +1156,9 @@ def run():
                 cli("encima", "--quitar")
 
         stats.update(active in ("reloj", "sistema"))
-        faces = FACES if nucleo_installed() else tuple(f for f in FACES if f != "nucleo")
-        todo = faces if redraw_all else ([active] if active in faces else [])
+        todo = FACES if redraw_all else ([active] if active in FACES else [])
         for name in todo:
-            if name in ("sistema", "nucleo") and not redraw_all and now - drawn_at.get(name, 0) < LIVE_EVERY:
+            if name == "sistema" and not redraw_all and now - drawn_at.get(name, 0) < LIVE_EVERY:
                 continue
             # Each face works out its key first and is drawn only if it changed:
             # drawing it at K times the size and scaling down is what costs.
@@ -1330,8 +1177,6 @@ def run():
                 key, img = face_world(fonts, t, stats, now, known)
             elif name == "raton":
                 key, img = face_mouse(fonts, t, stats, now, known, battery)
-            elif name == "nucleo":
-                key, img = face_nucleo(fonts, t, stats, now, known)
             else:
                 art = music.artwork(playing["art"]) if playing and playing["art"] else None
                 key, img = face_music(fonts, t, stats, now, playing, art, known)

@@ -73,16 +73,5 @@
   "face.mouse.days": "~%1 days",
   "face.mouse.hours": "~%1 h",
   "face.mouse.pace": "%1 · %2 %/day",
-  "face.mouse.ago": "read %1 h ago",
-  "face.name.nucleo": "Núcleo",
-  "face.nucleo.off": "not running",
-  "face.nucleo.cpuHot": "CPU temperature",
-  "face.nucleo.gpuHot": "GPU temperature",
-  "face.nucleo.ramHot": "Memory",
-  "face.summary.title": "today",
-  "face.summary.game": "playing",
-  "face.summary.live": "live",
-  "face.summary.none": "a quiet day",
-  "face.summary.peak": "peak %d°",
-  "face.summary.culprits": "culprits: %d"
+  "face.mouse.ago": "read %1 h ago"
 }
