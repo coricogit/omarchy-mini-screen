@@ -209,8 +209,29 @@ Panel {
     refresh()
   }
 
+  // While the panel is open, a change in the media folder, the screen's
+  // settings or the faces' state asks again within a moment. Plugging the
+  // screen in and the service starting leave no file to watch, so a slow
+  // check every 15 s stays for them.
+  readonly property string home: Quickshell.env("HOME") || ""
+  Variants {
+    model: root.opened ? [root.folder, root.home + "/.config/AppotechLCD", root.home + "/.local/state/corico.minipantalla"]
+      .filter(function(p) { return p !== "" }) : []
+    FileView {
+      required property string modelData
+      path: modelData
+      watchChanges: true
+      printErrors: false
+      onFileChanged: changedSoon.restart()
+    }
+  }
   Timer {
-    interval: 4000
+    id: changedSoon
+    interval: 400
+    onTriggered: if (!root.busy) root.refresh()
+  }
+  Timer {
+    interval: 15000
     running: root.opened && !root.busy
     repeat: true
     onTriggered: root.refresh()
