@@ -114,7 +114,8 @@ class Files(unittest.TestCase):
             old = e.STATE_DIR, e.STATE_FILE
             e.STATE_DIR, e.STATE_FILE = d, os.path.join(d, "esferas.json")
             try:
-                self.assertEqual(e.load_state(), {"musicOverlay": False, "previous": "", "lowShownAt": 0})
+                self.assertEqual(e.load_state(), {"auto": False, "autoOrder": list(e.SITUATIONS), "autoOff": [],
+                                                  "musicOverlay": False, "previous": "", "lowShownAt": 0})
                 self.assertEqual(e.main(["set", "musicOverlay", "on"]), 0)
                 self.assertTrue(e.load_state()["musicOverlay"])
                 self.assertEqual(e.main(["set", "musicOverlay", "maybe"]), 2)
@@ -143,6 +144,51 @@ class Files(unittest.TestCase):
         m = e.Music()
         self.assertIsNone(m.artwork("http://example.invalid/a.png"))
         self.assertIsNone(m.artwork("file:///nonexistent.png"))
+
+
+class Automatic(unittest.TestCase):
+    ORDER = list(e.SITUATIONS)
+
+    def test_first_in_order_wins(self):
+        on = {"game": True, "music": True}
+        self.assertEqual(e.pick_situation(self.ORDER, [], on), "game")
+        self.assertEqual(e.pick_situation(["music", "game"], [], on), "music")
+        self.assertEqual(e.pick_situation(self.ORDER, ["game"], on), "music")
+        self.assertIsNone(e.pick_situation(self.ORDER, [], {}))
+
+    def test_every_situation_has_a_face_and_a_name(self):
+        for lang in ("en", "es"):
+            with open(os.path.join(e.HERE, "i18n", lang + ".json"), encoding="utf-8") as f:
+                cat = json.load(f)
+            for name, face in e.SITUATIONS.items():
+                self.assertIn(face, e.FACES)
+                self.assertIn("auto." + name, cat)
+
+    def test_order_is_always_complete(self):
+        self.assertEqual(e.clean_order(["music", "bogus", 3, "music"])[0], "music")
+        self.assertEqual(sorted(e.clean_order("no")), sorted(e.SITUATIONS))
+
+    def test_games_by_tag(self):
+        self.assertTrue(e.has_game([{"tags": ["game*"]}]))
+        self.assertFalse(e.has_game([{"tags": ["gamepad"]}, {}, None]))
+        self.assertFalse(e.has_game(None))
+
+    def test_set_from_the_command_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = e.STATE_DIR, e.STATE_FILE
+            e.STATE_DIR, e.STATE_FILE = d, os.path.join(d, "esferas.json")
+            try:
+                self.assertEqual(e.main(["set", "auto", "on"]), 0)
+                self.assertEqual(e.main(["set", "autoOrder", "music,game"]), 0)
+                self.assertEqual(e.main(["set", "autoOff", "battery"]), 0)
+                state = e.load_state()
+                self.assertTrue(state["auto"])
+                self.assertEqual(state["autoOrder"][:2], ["music", "game"])
+                self.assertEqual(state["autoOff"], ["battery"])
+                self.assertEqual(e.main(["set", "autoOff", ""]), 0)
+                self.assertEqual(e.load_state()["autoOff"], [])
+            finally:
+                e.STATE_DIR, e.STATE_FILE = old
 
 
 if __name__ == "__main__":

@@ -20,8 +20,15 @@ visible changes; the minipantalla service sees the new file and sends it.
 With "what's playing on top" on, music puts the music face up and, when it
 stops, your picture comes back.
 
+With the automatic face on, what is happening picks the face instead: Claude
+Code waiting for you, the mouse running low, a game, a pomodoro or music, the
+first of them in your order. With none of them, your picture comes back.
+
     esferas.py                        the service
     esferas.py set musicOverlay on|off
+    esferas.py set auto on|off
+    esferas.py set autoOrder waiting,battery,game,pomodoro,music
+    esferas.py set autoOff game,music     the ones to ignore ("" for none)
 """
 import sys
 
@@ -34,6 +41,7 @@ import math  # noqa: E402
 import os  # noqa: E402
 import shutil  # noqa: E402
 import signal  # noqa: E402
+import socket  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import threading  # noqa: E402
@@ -80,6 +88,11 @@ LOW_BATTERY = 15           # the mouse face turns red, and goes on top once per 
 LOW_ON_TOP_SECONDS = 20
 BATTERY_EVERY = 60.0       # the battery history only changes every 5 minutes
 MAX_CITIES = 4
+GAME_EVERY = 3.0           # how often the automatic face asks Hyprland for games
+
+# What can pick the automatic face, in the usual order, and the face of each.
+SITUATIONS = {"waiting": "claudito", "battery": "raton", "game": "sistema",
+              "pomodoro": "pomodoro", "music": "musica"}
 
 # Colors: the Omarchy theme's (colors.toml), or these without a theme.
 THEME_FILES = (os.path.join(HOME, ".local", "state", "omarchy", "current", "theme", "colors.toml"),
@@ -1035,11 +1048,57 @@ def active_face(settings, showing=None):
     return face_of(settings.get("Encima") or "") or face_of(settings.get("ResPath", ""))
 
 
+def clean_order(raw):
+    """Every situation once: raw's order first, then the ones it doesn't name."""
+    known = [x for x in raw if isinstance(x, str) and x in SITUATIONS] if isinstance(raw, list) else []
+    return list(dict.fromkeys(known + list(SITUATIONS)))
+
+
+def pick_situation(order, off, happening):
+    """The first situation of the order that is happening and not ignored, or None."""
+    return next((x for x in order if x not in off and happening.get(x)), None)
+
+
+def game_open():
+    """Is there a window Omarchy tags as a game? Asks Hyprland's socket, with no process."""
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if not sig:
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(1)
+            s.connect(os.path.join(RUNTIME, "hypr", sig, ".socket.sock"))
+            s.sendall(b"j/clients")
+            data = b""
+            while chunk := s.recv(65536):
+                data += chunk
+        return has_game(json.loads(data))
+    except (OSError, ValueError):
+        return False
+
+
+def has_game(clients):
+    for c in clients if isinstance(clients, list) else []:
+        tags = c.get("tags") if isinstance(c, dict) else None
+        if isinstance(tags, list) and any(isinstance(x, str) and x.rstrip("*") == "game" for x in tags):
+            return True
+    return False
+
+
+def claude_waiting():
+    view = read_json(CLAUDITO_VIEW)
+    return isinstance(view, dict) and view.get("mode") == "waiting"
+
+
 def load_state():
     s = read_json(STATE_FILE)
     s = s if isinstance(s, dict) else {}
     low = s.get("lowShownAt")
-    return {"musicOverlay": s.get("musicOverlay") is True,
+    off = s.get("autoOff") if isinstance(s.get("autoOff"), list) else []
+    return {"auto": s.get("auto") is True,
+            "autoOrder": clean_order(s.get("autoOrder")),
+            "autoOff": [x for x in SITUATIONS if x in off],
+            "musicOverlay": s.get("musicOverlay") is True,
             "previous": s.get("previous") if isinstance(s.get("previous"), str) else "",
             "lowShownAt": low if isinstance(low, (int, float)) else 0}
 
@@ -1092,6 +1151,7 @@ def run():
     music_face = face_path("musica")
     mouse_face = face_path("raton")
     battery, battery_at, low_until = None, -BATTERY_EVERY, 0.0
+    game, game_at, auto_was, put_name = False, 0.0, True, ""
     try:
       while os.getppid() == parent:
         now = time.time()
@@ -1111,17 +1171,23 @@ def run():
         settings = lcd_settings()
         active = active_face(settings, showing_now())
         state = load_state()
-        on_top = settings.get("Encima", "") == music_face
+        above = settings.get("Encima", "")
+        on_top = above == music_face
+        auto = state["auto"]
+        overlay = state["musicOverlay"] and not auto     # the automatic face has its own music
+        auto_music = auto and "music" not in state["autoOff"]
 
-        if state["musicOverlay"] or active == "musica" or first:
+        if overlay or auto_music or active == "musica" or first:
             if first or music.due(now, music_at, active == "musica"):
                 playing, music_at = music.now_playing(), now
-        want_on_top = False
-        if state["musicOverlay"]:
+        want_on_top = ""
+        if auto:
+            silent_since = None if playing else silent_since or now
+        elif overlay:
             if playing:
                 silent_since = None
                 if active != "musica":
-                    active, want_on_top = "musica", True
+                    active = want_on_top = "musica"
                     keys.pop("musica", None)   # up to date before it goes up
             else:
                 silent_since = silent_since or now
@@ -1134,6 +1200,10 @@ def run():
                         save_state(state)
         elif on_top:                           # "what's playing" turned off with the music on top
             cli("encima", "--quitar")
+        # The automatic face turned off (or left there by a run that ended) with its face on top.
+        if auto_was and not auto and face_of(above) and not on_top:
+            cli("encima", "--quitar")
+        auto_was = auto
 
         # The mouse battery: once a minute, and on top for a few seconds when it
         # gets low, once per charge (not over the music, which has its own rule).
@@ -1141,7 +1211,32 @@ def run():
             battery, battery_at = mouse_battery(), now
         low = (battery and not battery["charging"] and battery["percent"] <= LOW_BATTERY
                and now - battery["at"] < 3600)
-        if low and state["lowShownAt"] <= battery["lastCharge"] \
+        low_due = bool(low and state["lowShownAt"] <= battery["lastCharge"])
+        if auto:
+            if "game" in state["autoOff"]:
+                game = False
+            elif now - game_at >= GAME_EVERY:
+                game, game_at = game_open(), now
+            picked = pick_situation(state["autoOrder"], state["autoOff"], {
+                "waiting": claude_waiting(),
+                "battery": low_due or now < low_until,
+                "game": game,
+                "pomodoro": pomodoro_state() is not None,
+                "music": playing or (on_top and silent_since and now - silent_since < MUSIC_GONE_SECONDS)})
+            if picked == "battery" and low_due:    # its seconds count from when it's seen
+                low_until = now + LOW_ON_TOP_SECONDS
+                state["lowShownAt"] = now
+                save_state(state)
+            face = SITUATIONS.get(picked, "")
+            if above and not face_of(above):
+                pass                               # something you put on top yourself stays
+            elif not face:
+                if above:
+                    cli("encima", "--quitar")
+            elif above != face_path(face):
+                active = want_on_top = face
+                keys.pop(face, None)               # up to date before it goes up
+        elif low_due \
                 and not settings.get("Encima") and not want_on_top:
             state["lowShownAt"] = now
             save_state(state)
@@ -1151,7 +1246,7 @@ def run():
             keys["raton"] = key
             if cli("encima", mouse_face):
                 low_until = now + LOW_ON_TOP_SECONDS
-        if low_until and now >= low_until:
+        if not auto and low_until and now >= low_until:
             low_until = 0.0
             if settings.get("Encima", "") == mouse_face:
                 cli("encima", "--quitar")
@@ -1185,12 +1280,15 @@ def run():
                 save(img, face_path(name))
                 keys[name] = key
                 drawn_at[name] = now
-        if want_on_top and now - put_at >= 10:     # don't retry every second
-            if not cli("encima", music_face):      # an older CLI without `encima`: the old way
+        # The same face isn't retried every second; another one goes up right away.
+        if want_on_top and (now - put_at >= 10 or want_on_top != put_name):
+            if not cli("encima", face_path(want_on_top)) and not auto:   # an older CLI without `encima`: the old way
                 state["previous"] = settings.get("ResPath", "")
                 save_state(state)
                 put(music_face, "cover")
-            put_at = now
+            put_at, put_name = now, want_on_top
+        elif not want_on_top:
+            put_name = ""
         first = False
         time.sleep(TICK)
     finally:
@@ -1206,11 +1304,18 @@ def main(argv):
     if not argv:
         run()
         return 0
-    if argv[0] == "set" and len(argv) == 3 and argv[1] == "musicOverlay" and argv[2] in ("on", "off"):
+    if argv[0] == "set" and len(argv) == 3:
+        key, value = argv[1:]
         state = load_state()
-        state["musicOverlay"] = argv[2] == "on"
-        save_state(state)
-        return 0
+        names = [x for x in value.split(",") if x]
+        if key in ("musicOverlay", "auto") and value in ("on", "off"):
+            state[key] = value == "on"
+            save_state(state)
+            return 0
+        if key in ("autoOrder", "autoOff") and all(x in SITUATIONS for x in names):
+            state[key] = clean_order(names) if key == "autoOrder" else names
+            save_state(state)
+            return 0
     print(__doc__, file=sys.stderr)
     return 2
 

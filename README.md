@@ -35,6 +35,14 @@ signals, so it asks what's playing only when something changes. Covers come from
 MPRIS: a local file, or an `https://` link the player gives (fetched with a
 5-second timeout and a 3 MB limit).
 
+**Automatic face**: turn it on and what is happening picks the face: Claude
+Code waiting for you (Claudito), the mouse running low (Mouse, 20 seconds once
+per charge), a game open (System), a pomodoro (Pomodoro) or music (its cover).
+The first one on the list wins; move them up or turn off the ones you don't
+want in the panel. With nothing going on, your picture comes back. It needs a
+minipantalla CLI with `encima`, and leaves alone anything you put on top
+yourself. While it is on it replaces **Show what's playing**.
+
 ![The Mini Screen panel with its picture grid and rotation buttons](preview.png)
 
 ## Requirements

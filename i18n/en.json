@@ -73,5 +73,13 @@
   "face.mouse.days": "~%1 days",
   "face.mouse.hours": "~%1 h",
   "face.mouse.pace": "%1 · %2 %/day",
-  "face.mouse.ago": "read %1 h ago"
+  "face.mouse.ago": "read %1 h ago",
+  "auto": "Automatic face",
+  "autoDesc": "The first thing on the list that is happening picks the face; with none, your picture comes back",
+  "auto.waiting": "Claude is waiting · Claudito",
+  "auto.battery": "Mouse battery low · Mouse",
+  "auto.game": "A game is open · System",
+  "auto.pomodoro": "Pomodoro running · Pomodoro",
+  "auto.music": "Music playing · Cover",
+  "auto.raise": "Move up"
 }

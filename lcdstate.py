@@ -95,13 +95,21 @@ FACES_STATE = os.path.join(HOME, ".local", "state", "corico.minipantalla", "esfe
 FACE_NAMES = ("reloj", "sistema", "claude", "claudito", "musica", "pomodoro", "mundo", "raton")
 
 
+SITUATIONS = ("waiting", "battery", "game", "pomodoro", "music")   # as esferas.py
+
+
 def faces():
-    """The live faces esferas.py has drawn, and whether music goes on top."""
+    """The live faces esferas.py has drawn, whether music goes on top, and the
+    automatic face: on or off, the order of its situations and the ignored ones."""
     try:
         with open(FACES_STATE, encoding="utf-8") as f:
-            overlay = json.load(f).get("musicOverlay") is True
-    except (OSError, ValueError, AttributeError):
-        overlay = False
+            saved = json.load(f)
+    except (OSError, ValueError):
+        saved = {}
+    saved = saved if isinstance(saved, dict) else {}
+    order = saved.get("autoOrder") if isinstance(saved.get("autoOrder"), list) else []
+    order = [x for x in order if isinstance(x, str) and x in SITUATIONS]
+    ignored = saved.get("autoOff") if isinstance(saved.get("autoOff"), list) else []
     out = []
     for name in FACE_NAMES:
         path = os.path.join(FACES_DIR, name + ".png")
@@ -111,7 +119,10 @@ def faces():
                 out.append({"name": name, "path": path, "mtime": st.st_mtime_ns})
         except OSError:
             continue
-    return {"list": out, "musicOverlay": overlay}
+    return {"list": out, "musicOverlay": saved.get("musicOverlay") is True,
+            "auto": saved.get("auto") is True,
+            "autoOrder": list(dict.fromkeys(order + list(SITUATIONS))),
+            "autoOff": [x for x in SITUATIONS if x in ignored]}
 
 
 def state():
