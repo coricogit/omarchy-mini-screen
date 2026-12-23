@@ -32,6 +32,10 @@ Panel {
   // Live faces drawn by esferas.py: [{ name, path }], and whether music goes on top.
   property var faces: []
   property bool musicOverlay: false
+  // The automatic face: on or off, its situations in order, and the ignored ones.
+  property bool autoFace: false
+  property var autoOrder: []
+  property var autoOff: []
 
   // One USB operation at a time: saving and rotating share `busy`.
   property bool busy: false
@@ -54,13 +58,14 @@ Panel {
   property bool cursorActive: false
   readonly property var visibleSections: {
     var s = []
-    if (faces.length > 0) s.push("faces")
+    if (faces.length > 0) s.push("faces", "auto")
     if (files.length > 0) s.push("media")
     s.push("fit", "rotation")
     return s
   }
   function sectionCount(sec) {
     if (sec === "faces") return faces.length
+    if (sec === "auto") return 1 + (autoFace ? autoOrder.length * 2 : 0)   // the switch, then each row's two buttons
     if (sec === "media") return files.length
     if (sec === "fit") return fits.length
     if (sec === "rotation") return rotations.length
@@ -88,6 +93,12 @@ Panel {
   function activateCursor() {
     if (!cursorActive) return
     if (focusSection === "faces" && faces[selectedIndex]) put(faces[selectedIndex].path)
+    else if (focusSection === "auto") {
+      var row = Math.floor((selectedIndex - 1) / 2)
+      if (selectedIndex === 0) setAutoFace(!autoFace)
+      else if (selectedIndex % 2 === 1) toggleSituation(autoOrder[row])
+      else raiseSituation(row)
+    }
     else if (focusSection === "media" && files[selectedIndex]) put(files[selectedIndex].path)
     else if (focusSection === "fit" && fits[selectedIndex]) setFit(fits[selectedIndex])
     else if (focusSection === "rotation" && rotations[selectedIndex] !== undefined) rotate(rotations[selectedIndex])
@@ -122,6 +133,9 @@ Panel {
       if (s.tool) root.tool = s.tool
       root.faces = s.faces && Array.isArray(s.faces.list) ? s.faces.list : []
       root.musicOverlay = !!(s.faces && s.faces.musicOverlay)
+      root.autoFace = !!(s.faces && s.faces.auto)
+      root.autoOrder = s.faces && Array.isArray(s.faces.autoOrder) ? s.faces.autoOrder : []
+      root.autoOff = s.faces && Array.isArray(s.faces.autoOff) ? s.faces.autoOff : []
     } catch (e) {
       root.connected = false
     }
@@ -169,10 +183,29 @@ Panel {
     usbProc.running = true
   }
 
+  function setFaces(key, value) {
+    Quickshell.execDetached(["/usr/bin/python3", "-B", String(Qt.resolvedUrl("esferas.py")).replace(/^file:\/\//, ""),
+                             "set", key, value])
+  }
   function setMusicOverlay(on) {
     root.musicOverlay = on
-    Quickshell.execDetached(["/usr/bin/python3", "-B", String(Qt.resolvedUrl("esferas.py")).replace(/^file:\/\//, ""),
-                             "set", "musicOverlay", on ? "on" : "off"])
+    setFaces("musicOverlay", on ? "on" : "off")
+  }
+  function setAutoFace(on) {
+    root.autoFace = on
+    setFaces("auto", on ? "on" : "off")
+  }
+  function toggleSituation(name) {
+    var at = autoOff.indexOf(name)
+    root.autoOff = at >= 0 ? autoOff.filter(function(x) { return x !== name }) : autoOff.concat([name])
+    setFaces("autoOff", autoOff.join(","))
+  }
+  function raiseSituation(row) {
+    if (row < 1 || row >= autoOrder.length) return
+    var next = autoOrder.slice()
+    next.splice(row - 1, 0, next.splice(row, 1)[0])
+    root.autoOrder = next
+    setFaces("autoOrder", next.join(","))
   }
 
   function rotate(r) {
@@ -522,6 +555,61 @@ Panel {
             }
 
             Toggle {
+              width: parent.width
+              label: strings.t("auto")
+              description: strings.t("autoDesc")
+              checked: root.autoFace
+              hasCursor: root.cursorActive && root.focusSection === "auto" && root.selectedIndex === 0
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              onClicked: root.setAutoFace(!root.autoFace)
+            }
+
+            Column {
+              visible: root.autoFace
+              width: parent.width
+              spacing: Style.spacing.xs
+
+              Repeater {
+                model: root.autoOrder
+
+                Row {
+                  id: situation
+                  required property string modelData
+                  required property int index
+                  width: parent.width
+                  spacing: Style.spacing.xs
+
+                  Button {
+                    width: situation.width - raise.width - situation.spacing
+                    text: strings.t("auto." + situation.modelData)
+                    active: root.autoOff.indexOf(situation.modelData) < 0
+                    hasCursor: root.cursorActive && root.focusSection === "auto" && root.selectedIndex === situation.index * 2 + 1
+                    bordered: true
+                    foreground: root.bar.foreground
+                    fontFamily: root.bar.fontFamily
+                    fontSize: Style.font.caption
+                    onClicked: root.toggleSituation(situation.modelData)
+                  }
+
+                  Button {
+                    id: raise
+                    iconText: "󰁝"
+                    tooltipText: strings.t("auto.raise")
+                    enabled: situation.index > 0
+                    hasCursor: root.cursorActive && root.focusSection === "auto" && root.selectedIndex === situation.index * 2 + 2
+                    bordered: true
+                    foreground: root.bar.foreground
+                    fontFamily: root.bar.fontFamily
+                    fontSize: Style.font.caption
+                    onClicked: root.raiseSituation(situation.index)
+                  }
+                }
+              }
+            }
+
+            Toggle {
+              visible: !root.autoFace   // the automatic face has its own music
               width: parent.width
               label: strings.t("musicOverlay")
               description: strings.t("musicOverlayDesc")

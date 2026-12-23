@@ -73,5 +73,13 @@
   "face.mouse.days": "~%1 días",
   "face.mouse.hours": "~%1 h",
   "face.mouse.pace": "%1 · %2 %/día",
-  "face.mouse.ago": "leído hace %1 h"
+  "face.mouse.ago": "leído hace %1 h",
+  "auto": "Esfera automática",
+  "autoDesc": "Lo primero de la lista que esté pasando elige la esfera; si no pasa nada, vuelve tu imagen",
+  "auto.waiting": "Claude te espera · Claudito",
+  "auto.battery": "Mouse con poca batería · Mouse",
+  "auto.game": "Hay un juego abierto · Sistema",
+  "auto.pomodoro": "Pomodoro en marcha · Pomodoro",
+  "auto.music": "Suena música · Portada",
+  "auto.raise": "Subir"
 }
